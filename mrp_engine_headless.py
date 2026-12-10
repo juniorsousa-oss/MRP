@@ -22,6 +22,7 @@ HELPERS = (
     "num", "semana_id", "_inicio_semana", "periodo_semana", "ultimo_dia_util_semana",
     "formatar_data_br", "normalizar_compra_mrp", "_texto_normalizado", "_projeto_key",
     "_produto_key", "_compra_codigo", "_preparar_compra_prioridades",
+    "_mapa_residuos_produto", "_abater_residuos_por_linha",
 )
 OUTPUTS = ("macro", "proj", "demanda_projeto", "compras_mrp", "cp", "fab_det")
 

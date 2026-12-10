@@ -24,6 +24,52 @@ def _produto_key(valor):
 def _carregar_tratativas_produto_arquivo(uploaded):
     return _ler_carga_tratativas(uploaded,["Projeto","Produto","OBS"],[_projeto_key,_produto_key])
 
+def _mapa_residuos_produto(tratativas):
+    # Sem a coluna, somente entradas legadas explícitas do motor usam a regra antiga.
+    mapa={}
+    estruturado="Quantidade Resíduo" in tratativas.columns
+    for _,r in tratativas.iterrows():
+        valor=r.get("Quantidade Resíduo") if estruturado else (
+            -1 if _texto_normalizado(r.get("OBS"))=="RESIDUO" else None
+        )
+        if valor is None or pd.isna(valor):
+            continue
+        quantidade=float(valor)
+        if quantidade==-1 or (0<quantidade<float("inf")):
+            mapa[(_projeto_key(r["Projeto"]),_produto_key(r["Produto"]))]=quantidade
+    return mapa
+
+def _abater_residuos_por_linha(base,mapa,*,excluidas):
+    # Um orçamento por Projeto + Produto, consumido pela mesma ordem de demanda do MRP.
+    abatimentos=[0.0]*len(base)
+    if not mapa:
+        return abatimentos
+    projetos=base["Projeto"].map(_projeto_key)
+    produtos=base["Código"].map(_produto_key)
+    quantidades=pd.to_numeric(base["Pendência"],errors="coerce").fillna(0.0)
+    candidatos=[
+        (pos,(projeto,produto))
+        for pos,(projeto,produto,inativa,qtd) in enumerate(zip(projetos,produtos,excluidas,quantidades))
+        if not inativa and 0<qtd<float("inf") and (projeto,produto) in mapa
+    ]
+    if not candidatos:
+        return abatimentos
+    prioridade=base.iloc[[pos for pos,_ in candidatos]][["Semana","Data CM"]].copy()
+    prioridade["_posição"]=[pos for pos,_ in candidatos]
+    prioridade["_data"]=pd.to_datetime(prioridade["Data CM"],errors="coerce",dayfirst=True)
+    prioridade=prioridade.sort_values(["Semana","_data","_posição"],na_position="last")
+    saldo=mapa.copy()
+    chaves=dict(candidatos)
+    for pos in prioridade["_posição"]:
+        chave=chaves[pos]
+        pendente=float(quantidades.iloc[pos])
+        disponivel=saldo[chave]
+        abatido=pendente if disponivel==-1 else min(pendente,disponivel)
+        abatimentos[pos]=abatido
+        if disponivel!=-1:
+            saldo[chave]=max(0.0,disponivel-abatido)
+    return abatimentos
+
 def _tratativas_produto_request(method, params=None, payload=None, prefer=None, timeout=30):
     headers=_sb_headers().copy()
     if prefer:
@@ -48,15 +94,25 @@ def _tratativas_produto_request(method, params=None, payload=None, prefer=None, 
         return []
 
 def _carregar_tratativas_produto_salvas():
-    rows=_tratativas_produto_request(
-        "GET",
-        params={"select":"projeto,produto,obs,updated_at,updated_by","order":"updated_at.desc"},
-        timeout=20,
-    )
+    rows=[]
+    tamanho=500
+    while True:
+        lote=_tratativas_produto_request(
+            "GET",
+            params={
+                "select":"projeto,produto,obs,residuo_quantidade,updated_at,updated_by",
+                "order":"projeto.asc,produto.asc","limit":str(tamanho),"offset":str(len(rows)),
+            },timeout=20,
+        )
+        if not isinstance(lote,list):
+            raise RuntimeError("Resposta inválida ao ler as tratativas de produtos.")
+        rows.extend(lote)
+        if len(lote)<tamanho:
+            break
     if not rows:
-        return pd.DataFrame(columns=["Projeto","Produto","OBS","Atualizado em","Atualizado por"])
+        return pd.DataFrame(columns=["Projeto","Produto","OBS","Quantidade Resíduo","Atualizado em","Atualizado por"])
     out=pd.DataFrame(rows)
-    for c in ["projeto","produto","obs","updated_at","updated_by"]:
+    for c in ["projeto","produto","obs","residuo_quantidade","updated_at","updated_by"]:
         if c not in out.columns:
             out[c]=""
     out["Projeto"]=out["projeto"].map(_projeto_key)
@@ -66,7 +122,10 @@ def _carregar_tratativas_produto_salvas():
     _dt=_dt.dt.tz_convert("America/Sao_Paulo")
     out["Atualizado em"]=_dt.dt.strftime("%d/%m/%Y %H:%M").fillna("")
     out["Atualizado por"]=out["updated_by"].fillna("").astype(str)
-    return out[["Projeto","Produto","OBS","Atualizado em","Atualizado por"]].drop_duplicates(["Projeto","Produto"],keep="first").reset_index(drop=True)
+    out["Quantidade Resíduo"]=pd.to_numeric(out["residuo_quantidade"],errors="coerce")
+    out=out[out["OBS"].ne("")|out["Quantidade Resíduo"].notna()]
+    out=out.sort_values("updated_at",ascending=False,kind="stable")
+    return out[["Projeto","Produto","OBS","Quantidade Resíduo","Atualizado em","Atualizado por"]].drop_duplicates(["Projeto","Produto"],keep="first").reset_index(drop=True)
 
 def _salvar_tratativas_produto_db(df):
     if st.session_state.get("auth_role")!="ADMIN":
@@ -84,8 +143,9 @@ def _salvar_tratativas_produto_db(df):
     remover=base[base["OBS"].eq("")]
     for _,r in remover.iterrows():
         _tratativas_produto_request(
-            "DELETE",
+            "PATCH",
             params={"projeto":f"eq.{r['Projeto']}","produto":f"eq.{r['Produto']}"},
+            payload={"obs":"","updated_at":agora,"updated_by":usuario},
             prefer="return=minimal",
         )
 
@@ -109,9 +169,100 @@ def _salvar_tratativas_produto_db(df):
         )
     return len(base)
 
+def _salvar_classificacao_residuo_produto(projeto,produto,quantidade):
+    if st.session_state.get("auth_role")!="ADMIN":
+        raise PermissionError("Somente ADMIN pode alterar classificações.")
+    projeto,produto=_projeto_key(projeto),_produto_key(produto)
+    if not projeto or not produto:
+        raise ValueError("Informe o projeto e o código do material.")
+    from decimal import Decimal, InvalidOperation
+    usuario=str(st.session_state.get("auth_nome") or st.session_state.get("auth_email") or "")
+    agora=pd.Timestamp.utcnow().isoformat()
+    payload={"updated_at":agora,"updated_by":usuario}
+    if quantidade is None:
+        resposta=_tratativas_produto_request(
+            "PATCH",params={"projeto":f"eq.{projeto}","produto":f"eq.{produto}"},
+            payload={**payload,"residuo_quantidade":None},prefer="return=representation",
+        )
+    else:
+        try:
+            valor=Decimal(str(quantidade).strip().replace(",","."))
+        except InvalidOperation as exc:
+            raise ValueError("Informe uma quantidade válida. Exemplo: 2,5.") from exc
+        if not valor.is_finite() or valor<=0:
+            raise ValueError("Informe uma quantidade maior que zero.")
+        candidatos=rg_mrp[
+            rg_mrp["Projeto"].map(_projeto_key).eq(projeto)
+            & rg_mrp["Código"].map(_produto_key).eq(produto)
+            & ~rg_mrp["Condição"].map(_texto_normalizado).isin({"CANCELADO","SUSPENSO"})
+        ]
+        total=pd.to_numeric(candidatos["Pendência"],errors="coerce").clip(lower=0).sum()
+        if valor>Decimal(str(total)):
+            raise ValueError(f"A quantidade não pode exceder a pendência atual ({total:g}).")
+        filtros={"projeto":f"eq.{projeto}","produto":f"eq.{produto}"}
+        campos={**payload,"residuo_quantidade":str(valor)}
+        # PATCH altera só a quantidade de uma linha existente. Se for a
+        # primeira classificação, INSERT não sobrescreve uma OBS concorrente.
+        resposta=_tratativas_produto_request("PATCH",params=filtros,payload=campos,prefer="return=representation")
+        if resposta==[]:
+            resposta=_tratativas_produto_request(
+                "POST",params={"on_conflict":"projeto,produto"},
+                payload={**campos,"projeto":projeto,"produto":produto,"obs":""},
+                prefer="resolution=ignore-duplicates,return=representation",
+            )
+            if resposta==[]:
+                resposta=_tratativas_produto_request("PATCH",params=filtros,payload=campos,prefer="return=representation")
+    if not isinstance(resposta,list) or len(resposta)!=1:
+        raise RuntimeError("A alteração não foi confirmada no banco.")
+    _mrp_read_cache_this_run.pop("produtos",None)
+    try:
+        _mrp_original_load_products.clear()
+    except AttributeError:
+        pass
+    st.session_state.pop("_mrp_compute_cache",None)
+
+def _render_classificacao_residuo_produto(salvas):
+    if st.session_state.get("auth_role")!="ADMIN":
+        return
+    with st.expander("CLASSIFICAÇÃO DE RESÍDUO POR QUANTIDADE",expanded=False):
+        with st.form("form_residuo_quantidade",border=False):
+            c1,c2,c3=st.columns(3)
+            projeto=c1.text_input("Projeto")
+            produto=c2.text_input("Código do material")
+            quantidade=c3.text_input("Quantidade de resíduo",placeholder="Ex.: 2,5")
+            salvar=st.form_submit_button("SALVAR CLASSIFICAÇÃO",type="primary")
+        if salvar:
+            try:
+                _salvar_classificacao_residuo_produto(projeto,produto,quantidade)
+            except Exception as erro:
+                st.error(str(erro))
+            else:
+                st.session_state["_residuo_produto_resultado"]="Classificação salva. O saldo restante continua no MRP."
+                st.rerun()
+        ativas=salvas[salvas["Quantidade Resíduo"].notna()]
+        if not ativas.empty:
+            opcoes={
+                (_projeto_key(r["Projeto"]),_produto_key(r["Produto"])):(
+                    "Integral (legado)" if r["Quantidade Resíduo"]==-1 else f'{r["Quantidade Resíduo"]:g} na unidade da demanda'
+                ) for _,r in ativas.iterrows()
+            }
+            with st.form("form_remover_residuo",border=False):
+                escolha=st.selectbox("Material classificado",list(opcoes),format_func=lambda chave:f"{chave[0]} · {chave[1]} · {opcoes[chave]}")
+                remover=st.form_submit_button("REMOVER CLASSIFICAÇÃO")
+            if remover:
+                try:
+                    _salvar_classificacao_residuo_produto(*escolha,None)
+                except Exception as erro:
+                    st.error(str(erro))
+                else:
+                    st.session_state["_residuo_produto_resultado"]="Classificação removida. A demanda volta ao cálculo do MRP."
+                    st.rerun()
+
 def render_tratativa_produtos():
     st.markdown("### Tratativa de Produtos por Projeto")
-    st.caption("Use Projeto + Produto para tratar apenas um material da OP. RESÍDUO zera somente esse produto; os demais materiais do projeto continuam normalmente no MRP.")
+    if resultado:=st.session_state.pop("_residuo_produto_resultado",None):
+        st.success(resultado)
+    st.caption("A quantidade classificada é abatida da pendência do material na OP. A observação não altera a demanda.")
 
     if st.session_state.get("auth_role")=="ADMIN":
         modelo=pd.DataFrame({"Projeto":["EXEMPLO"],"Produto":["00000001"],"OBS":["RESÍDUO"]})
@@ -151,6 +302,7 @@ def render_tratativa_produtos():
         st.error(f"Não foi possível carregar as tratativas de produtos salvas: {e}")
         return
 
+    _render_classificacao_residuo_produto(salvas)
     if salvas.empty:
         st.info("Nenhuma tratativa por produto está salva no momento.")
         return
@@ -184,7 +336,9 @@ def render_tratativa_produtos():
     if atualizado_filtro!="Todos":
         filtradas=filtradas[filtradas["Atualizado por"].astype(str).eq(atualizado_filtro)]
 
-    st.dataframe(filtradas,use_container_width=True,hide_index=True)
+    exibicao=filtradas.copy()
+    exibicao["Quantidade Resíduo"]=exibicao["Quantidade Resíduo"].map(lambda q:"" if pd.isna(q) else ("Integral (legado)" if q==-1 else f"{q:g}"))
+    st.dataframe(exibicao,use_container_width=True,hide_index=True)
     st.caption(f"{len(filtradas)} de {len(salvas)} tratativa(s) por produto exibida(s).")
 """
 if _helpers_anchor not in _source:
@@ -223,7 +377,13 @@ if _general_anchor not in _source:
 _source = _source.replace(_general_anchor, _general_insert, 1)
 
 _general_zero_old = 'rg_mrp_efetivo.loc[_condicao_desconsiderada|_residuo_desconsiderado,"Pendência"]=0.0'
-_general_zero_new = '_residuo_produto_desconsiderado=rg_mrp_efetivo["OBS Tratativa Produto"].map(_texto_normalizado).eq("RESIDUO")\nrg_mrp_efetivo.loc[_condicao_desconsiderada|_residuo_desconsiderado|_residuo_produto_desconsiderado,"Pendência"]=0.0'
+_general_zero_new = """_produto_residuos=_mapa_residuos_produto(_tratativas_produto_demanda)
+_residuos_por_linha=_abater_residuos_por_linha(
+    rg_mrp_efetivo,_produto_residuos,
+    excluidas=_condicao_desconsiderada|_residuo_desconsiderado|rg_mrp_efetivo["Código"].isin(codigos_ii),
+)
+rg_mrp_efetivo["Pendência"]=rg_mrp_efetivo["Pendência"]-_residuos_por_linha
+rg_mrp_efetivo.loc[_condicao_desconsiderada|_residuo_desconsiderado,"Pendência"]=0.0"""
 if _general_zero_old not in _source:
     raise RuntimeError("Regra de zeragem da Demanda Geral não encontrada.")
 _source = _source.replace(_general_zero_old, _general_zero_new, 1)
@@ -231,6 +391,11 @@ _source = _source.replace(_general_zero_old, _general_zero_new, 1)
 # ---------------------------------------------------------
 # DEMANDA POR PROJETO — CARREGA E APLICA PROJETO + PRODUTO
 # ---------------------------------------------------------
+_projeto_residuo_base_old = 'demanda_projeto_base=rg_mrp[(~rg_mrp["Código"].isin(codigos_ii))&rg_mrp["Pendência"].ne(0)].copy()\ndemanda_projeto_base=demanda_projeto_base[["Projeto","Código","Pendência","Semana","Data CM","Condição","Vinculação da Data"]]'
+_projeto_residuo_base_new = '_linhas_demanda=(~rg_mrp["Código"].isin(codigos_ii))&rg_mrp["Pendência"].ne(0)\ndemanda_projeto_base=rg_mrp.assign(**{"Resíduo Produto Abatido":_residuos_por_linha}).loc[_linhas_demanda].copy()\ndemanda_projeto_base=demanda_projeto_base[["Projeto","Código","Pendência","Semana","Data CM","Condição","Vinculação da Data","Resíduo Produto Abatido"]]'
+if _source.count(_projeto_residuo_base_old)!=1:
+    raise RuntimeError("Não foi possível vincular o abate de resíduo às linhas originais.")
+_source=_source.replace(_projeto_residuo_base_old,_projeto_residuo_base_new,1)
 _project_map_anchor = 'tratativa_map=tratativas_projeto.set_index("Projeto")["OBS"].to_dict() if len(tratativas_projeto) else {}\n'
 _project_map_new = r"""tratativa_map=tratativas_projeto.set_index("Projeto")["OBS"].to_dict() if len(tratativas_projeto) else {}
 try:
@@ -270,7 +435,10 @@ _resumo_new = r"""    obs=str(row.get("OBS Tratativa","") or "").strip()
         partes.append("RESÍDUO" if _texto_normalizado(obs)=="RESIDUO" else obs)
     obs_produto=str(row.get("OBS Tratativa Produto","") or "").strip()
     if obs_produto:
-        partes.append("PRODUTO: RESÍDUO" if _texto_normalizado(obs_produto)=="RESIDUO" else f"PRODUTO: {obs_produto}")
+        partes.append(f"OBS PRODUTO: {obs_produto}")
+    abatido=float(row.get("Resíduo Produto Abatido",0.0))
+    if abatido>1e-9:
+        partes.append(f"RESÍDUO PRODUTO: {abatido:g}")
     return " | ".join(partes)
 """
 if _resumo_anchor not in _source:
@@ -278,14 +446,14 @@ if _resumo_anchor not in _source:
 _source = _source.replace(_resumo_anchor, _resumo_new, 1)
 
 _zero_project_old = 'residuo_zerar=demanda_projeto_base["OBS Tratativa"].map(_texto_normalizado).eq("RESIDUO")\ndemanda_projeto_base.loc[cond_zerar|residuo_zerar,"Necessidade"]=0.0'
-_zero_project_new = 'residuo_zerar=demanda_projeto_base["OBS Tratativa"].map(_texto_normalizado).eq("RESIDUO")\nresiduo_produto_zerar=demanda_projeto_base["OBS Tratativa Produto"].map(_texto_normalizado).eq("RESIDUO")\ndemanda_projeto_base.loc[cond_zerar|residuo_zerar|residuo_produto_zerar,"Necessidade"]=0.0'
+_zero_project_new = 'residuo_zerar=demanda_projeto_base["OBS Tratativa"].map(_texto_normalizado).eq("RESIDUO")\ndemanda_projeto_base["Necessidade"]=demanda_projeto_base["Necessidade"]-demanda_projeto_base["Resíduo Produto Abatido"]\ndemanda_projeto_base.loc[cond_zerar|residuo_zerar,"Necessidade"]=0.0'
 if _zero_project_old not in _source:
     raise RuntimeError("Regra de zeragem da Demanda por Projeto não encontrada.")
 _source = _source.replace(_zero_project_old, _zero_project_new, 1)
 
 # Ação: diferencia resíduo do projeto inteiro de resíduo apenas do produto.
 _action_obs_old = '            obs_norm=_texto_normalizado(r.get("OBS Tratativa",""))\n'
-_action_obs_new = '            obs_norm=_texto_normalizado(r.get("OBS Tratativa",""))\n            obs_produto_norm=_texto_normalizado(r.get("OBS Tratativa Produto",""))\n'
+_action_obs_new = '            obs_norm=_texto_normalizado(r.get("OBS Tratativa",""))\n            residuo_produto_abatido=float(r.get("Resíduo Produto Abatido",0.0))\n'
 if _action_obs_old not in _source:
     raise RuntimeError("Leitura da OBS de projeto não encontrada no cálculo da demanda.")
 _source = _source.replace(_action_obs_old, _action_obs_new, 1)
@@ -298,8 +466,8 @@ _action_old = r"""            if necessidade<=1e-9 and pendencia_original>1e-9 a
 _action_new = r"""            if necessidade<=1e-9 and pendencia_original>1e-9 and obs_norm=="RESIDUO":
                 acoes=[f"RESÍDUO {pendencia_original:g}"]
                 semana_atendimento="N/A"
-            elif necessidade<=1e-9 and pendencia_original>1e-9 and obs_produto_norm=="RESIDUO":
-                acoes=[f"RESÍDUO PRODUTO {pendencia_original:g}"]
+            elif necessidade<=1e-9 and residuo_produto_abatido>1e-9:
+                acoes=[f"RESÍDUO PRODUTO {residuo_produto_abatido:g}"]
                 semana_atendimento="N/A"
             elif necessidade<=1e-9 and pendencia_original>1e-9 and cond in {"CANCELADO","SUSPENSO"}:
 """
@@ -311,7 +479,7 @@ _source = _source.replace(_action_old, _action_new, 1)
 # SNAPSHOT / EXPORTAÇÃO — CONSIDERA ALTERAÇÃO POR PRODUTO
 # ---------------------------------------------------------
 _hash_old = ' + json.dumps(tratativas_projeto[["Projeto","OBS"]].sort_values("Projeto").to_dict("records"),ensure_ascii=False,sort_keys=True).encode("utf-8")'
-_hash_new = _hash_old + ' + json.dumps(tratativas_produto[["Projeto","Produto","OBS"]].sort_values(["Projeto","Produto"]).to_dict("records"),ensure_ascii=False,sort_keys=True).encode("utf-8")'
+_hash_new = _hash_old + ' + tratativas_produto.reindex(columns=["Projeto","Produto","OBS","Quantidade Resíduo"]).sort_values(["Projeto","Produto"]).to_json(orient="records",force_ascii=False).encode("utf-8")'
 if _hash_old not in _source:
     raise RuntimeError("Hash das tratativas não encontrado para incluir tratamento por produto.")
 _source = _source.replace(_hash_old, _hash_new, 1)

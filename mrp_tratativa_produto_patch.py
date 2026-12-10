@@ -220,6 +220,7 @@ def _salvar_classificacao_residuo_produto(projeto,produto,quantidade):
     except AttributeError:
         pass
     st.session_state.pop("_mrp_compute_cache",None)
+    st.session_state.pop("_mrp_fast_next_check",None)
 
 def _render_classificacao_residuo_produto(salvas):
     if st.session_state.get("auth_role")!="ADMIN":
@@ -337,6 +338,8 @@ def render_tratativa_produtos():
         filtradas=filtradas[filtradas["Atualizado por"].astype(str).eq(atualizado_filtro)]
 
     exibicao=filtradas.copy()
+    _rotulo_legado=exibicao["Quantidade Resíduo"].isna() & exibicao["OBS"].map(_texto_normalizado).eq("RESIDUO")
+    exibicao.loc[_rotulo_legado,"OBS"]="Classificação anterior removida"
     exibicao["Quantidade Resíduo"]=exibicao["Quantidade Resíduo"].map(lambda q:"" if pd.isna(q) else ("Integral (legado)" if q==-1 else f"{q:g}"))
     st.dataframe(exibicao,use_container_width=True,hide_index=True)
     st.caption(f"{len(filtradas)} de {len(salvas)} tratativa(s) por produto exibida(s).")
@@ -434,7 +437,9 @@ _resumo_new = r"""    obs=str(row.get("OBS Tratativa","") or "").strip()
     if obs:
         partes.append("RESÍDUO" if _texto_normalizado(obs)=="RESIDUO" else obs)
     obs_produto=str(row.get("OBS Tratativa Produto","") or "").strip()
-    if obs_produto:
+    # O marcador legado é rótulo, não uma observação de negócio.
+    # A classificação efetiva já é mostrada pelo abatimento numérico.
+    if obs_produto and _texto_normalizado(obs_produto)!="RESIDUO":
         partes.append(f"OBS PRODUTO: {obs_produto}")
     abatido=float(row.get("Resíduo Produto Abatido",0.0))
     if abatido>1e-9:

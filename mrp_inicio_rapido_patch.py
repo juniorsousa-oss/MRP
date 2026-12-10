@@ -20,11 +20,19 @@ _source = _fast_replace(
     '"select":"id,created_at,semana_mrp,usuario","order":"created_at.desc","limit":"1"',
     '"select":"id,created_at,semana_mrp,usuario,calculation_key","order":"created_at.desc,id.desc","limit":"1"')
 
+# A abertura rápida e o cálculo direto precisam comparar a mesma fotografia.
+_sig_inicio = _source.index('        _mrp_sig=hashlib.sha256(b"MRP-SNAPSHOT-V9-COMPRA-TCTP-GRUPO-OP-OBS"')
+_sig_fim = _source.index("\n", _sig_inicio)
+_source = _fast_replace(
+    _source[_sig_inicio:_sig_fim],
+    '        _mrp_sig=_fast_snapshot_digest((cadastro_file,estoque_file,geral_file,compras_file,mt_file),tratativas_projeto,tratativas_produto)',
+)
+
 _boot_a = _source.index('try:\n    _mrp_cached_bundle=st.session_state.get("_mrp_central_bundle")')
 _boot_b = _source.index('_manual_store=',_boot_a)
 from textwrap import indent as _fast_indent
 _source = _source[:_boot_a]+'''
-from mrp_inicio_rapido import daily_key as _fast_daily_key, update_needed as _fast_update_needed, snapshot_is_usable as _fast_snapshot_ok
+from mrp_inicio_rapido import snapshot_digest as _fast_snapshot_digest, daily_key as _fast_daily_key, update_needed as _fast_update_needed, snapshot_is_usable as _fast_snapshot_ok
 _fast_snapshot = None
 _fast_access = (st.session_state.get("auth_user_id"), _mrp_role)
 if st.session_state.get("_mrp_fast_owner") != _fast_access:

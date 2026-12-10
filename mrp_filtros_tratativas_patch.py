@@ -29,17 +29,15 @@ _helper_impl = """def _mrp_numero_br(valor, max_casas=2):
     return texto
 
 def _mrp_demanda_nao_apta_mask(df):
-    # RESÍDUO, SUSPENSO e CANCELADO não são demandas aptas.
+    # A classificação vem da ação calculada, não de palavras livres da OBS.
+    # Uma linha com resíduo parcial mantém sua necessidade líquida e continua apta.
     mask=pd.Series(False,index=df.index,dtype=bool)
-    for coluna in ("Ação","Resumo","Condição","OBS Tratativa"):
-        if coluna in df.columns:
-            serie=df[coluna].fillna("").astype(str).map(_texto_normalizado)
-            mask=(
-                mask
-                | serie.str.contains("RESIDUO",regex=False,na=False)
-                | serie.str.contains("SUSPENSO",regex=False,na=False)
-                | serie.str.contains("CANCELADO",regex=False,na=False)
-            )
+    if "Ação" in df.columns:
+        acao=df["Ação"].fillna("").astype(str).map(_texto_normalizado)
+        mask=acao.str.match(r"^(RESIDUO(?: PRODUTO)?|SUSPENSO|CANCELADO)(?: |$)",na=False)
+    if "Necessidade" in df.columns:
+        liquida=pd.to_numeric(df["Necessidade"],errors="coerce")
+        mask=mask & ~(liquida>1e-9)
     return mask
 
 def _mrp_residuo_mask(df):
@@ -585,7 +583,7 @@ _product_admin_old = """    if st.session_state.get("auth_role")=="ADMIN":
 _product_admin_new = """    if st.session_state.get("auth_role")=="ADMIN":
         with st.expander("GERENCIAR CARGA — PRODUTOS POR PROJETO", expanded=False):
             st.caption("Baixe o modelo ou importe uma carga por Projeto + Produto. Esta área é exclusiva para ADMIN.")
-            modelo=pd.DataFrame({"Projeto":["EXEMPLO"],"Produto":["00000001"],"OBS":["RESÍDUO"]})
+            modelo=pd.DataFrame({"Projeto":["EXEMPLO"],"Produto":["00000001"],"OBS":["Observação opcional"]})
             c1,c2=st.columns([1,1])
             with c1:
                 st.download_button(
@@ -601,7 +599,7 @@ _product_admin_new = """    if st.session_state.get("auth_role")=="ADMIN":
                     "IMPORTAR CARGA",
                     type=["xlsx","xlsm","csv"],
                     key="tratativa_produto_upload",
-                    help="Use as colunas Projeto, Produto e OBS. OBS em branco remove a tratativa desse produto no projeto.",
+                    help="Use as colunas Projeto, Produto e OBS. OBS em branco limpa apenas a observação; gerencie resíduos na classificação por quantidade.",
                 )
 
             if uploaded is not None:

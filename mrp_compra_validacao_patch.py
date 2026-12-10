@@ -355,6 +355,22 @@ def _historico_preanalise(snapshot_atual=None):
             })
     return {"comparativos":comparativos} if comparativos else None
 
+def _compra_resumo_revisao(base):
+    # A mesma data da Compra MRP: somente a data mais próxima no resumo.
+    # O detalhamento continua exibindo a data individual de cada linha.
+    colunas=["produto","Qtd","Linhas","Prioridade","Valor mínimo encontrado","Data de necessidade"]
+    if base.empty:
+        return pd.DataFrame(columns=colunas)
+    datas=pd.to_datetime(base["data"],format="%d/%m/%Y",errors="coerce")
+    resumo=base.assign(_data_revisao=datas).groupby("produto",sort=True,as_index=False).agg(
+        Qtd=("qnt","sum"),Linhas=("qnt","size"),
+        Prioridade=("prioridade",lambda s: "2" if (s=="2").any() else ("1" if (s=="1").any() else "")),
+        **{"Valor mínimo encontrado":("vunit",_compra_menor_preco),
+           "Data de necessidade":("_data_revisao","min")},
+    )
+    resumo["Data de necessidade"]=resumo["Data de necessidade"].dt.strftime("%d/%m/%Y").fillna("")
+    return resumo[colunas]
+
 def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None, alocacoes=None, macro_atual=None, snapshot_atual=None):
     import hashlib
     from mrp_interface_visual import etapa_compra_html
@@ -373,11 +389,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
     # ADMIN: recebe o CADASTROS processado e íntegro no mesmo cálculo.
     from mrp_integridade_compra import descricoes_por_codigo, preencher_descricoes_compra
     _descs=descricoes_por_codigo(cad)
-    por_produto=base.groupby("produto",sort=True,as_index=False).agg(
-        Qtd=("qnt","sum"),Linhas=("qnt","size"),
-        Prioridade=("prioridade",lambda s: "2" if (s=="2").any() else ("1" if (s=="1").any() else "")),
-        **{"Valor mínimo encontrado":("vunit",_compra_menor_preco)},
-    ) if not base.empty else pd.DataFrame(columns=["produto","Qtd","Linhas","Prioridade","Valor mínimo encontrado"])
+    por_produto=_compra_resumo_revisao(base)
     por_produto, _sem_descricao = preencher_descricoes_compra(por_produto, cad)
     if _sem_descricao:
         st.error(
@@ -388,7 +400,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
             "o relatório de pré-análise por OP continua disponível para revisão."
         )
     por_produto["Incluir na compra"]=por_produto["produto"].map(lambda c:not bool(exclusoes.get(c,{}).get("excluido",False)))
-    por_produto=por_produto[["Incluir na compra","produto","Descrição","Qtd","Valor mínimo encontrado","Linhas","Prioridade"]]
+    por_produto=por_produto[["Incluir na compra","produto","Descrição","Qtd","Data de necessidade","Valor mínimo encontrado","Linhas","Prioridade"]]
     excluidos={c for c,v in exclusoes.items() if bool(v.get("excluido"))}
     aptos=base[~base["produto"].isin(excluidos)].copy()
     n_excluidos=len(set(base["produto"])&excluidos)
@@ -411,11 +423,14 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
         if st.session_state.get("auth_role")=="ADMIN":
             editado=st.data_editor(
                 por_produto,hide_index=True,use_container_width=True,num_rows="fixed",
-                disabled=["produto","Descrição","Qtd","Valor mínimo encontrado","Linhas","Prioridade"],
+                disabled=["produto","Descrição","Qtd","Data de necessidade","Valor mínimo encontrado","Linhas","Prioridade"],
                 column_config={
                     "Incluir na compra":st.column_config.CheckboxColumn("Incluir",help="Desmarque para colocar o material na lista de exclusões."),
                     "produto":st.column_config.TextColumn("Material"),
                     "Qtd":st.column_config.NumberColumn("Quantidade"),
+                    "Data de necessidade":st.column_config.TextColumn(
+                        "Data de necessidade",help="Primeira data de necessidade entre as linhas deste material."
+                    ),
                     "Valor mínimo encontrado":st.column_config.NumberColumn(
                         "Valor mínimo encontrado",format="%.2f"
                     ),
@@ -467,7 +482,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
     st.markdown("**Materiais selecionados para compra**")
     mostrar_tecnicos=st.toggle("Mostrar campos técnicos",key=f"{prefixo}_compra_campos_tecnicos")
     _nomes_compra={
-        "produto":"Material", "qnt":"Quantidade", "data":"Necessidade", "op":"OP",
+        "produto":"Material", "qnt":"Quantidade", "data":"Data de necessidade", "op":"OP",
         "prioridade":"Prioridade", "vunit":"Valor mínimo", "psy":"PSY",
         "cc":"Centro de custo", "obs":"Observação", "prj":"PRJ",
     }

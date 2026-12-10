@@ -22,31 +22,7 @@ def _produto_key(valor):
         return re.sub(r"\.0$","",txt)
 
 def _carregar_tratativas_produto_arquivo(uploaded):
-    cols=["Projeto","Produto","OBS"]
-    if uploaded is None:
-        return pd.DataFrame(columns=cols)
-    nome=str(getattr(uploaded,"name","")).lower()
-    dados=uploaded.getvalue()
-    if nome.endswith(".csv"):
-        try:
-            base=pd.read_csv(BytesIO(dados),sep=None,engine="python",dtype=str)
-        except Exception:
-            base=pd.read_csv(BytesIO(dados),sep=";",dtype=str)
-    else:
-        base=pd.read_excel(BytesIO(dados),dtype=str)
-    if base is None or base.empty or base.shape[1]<3:
-        return pd.DataFrame(columns=cols)
-    norm={c:_texto_normalizado(c) for c in base.columns}
-    projeto_col=next((c for c,n in norm.items() if n in {"PROJETO","NUMERO DO PROJETO","N PROJETO","Nº PROJETO","OP"}),base.columns[0])
-    produto_col=next((c for c,n in norm.items() if n in {"PRODUTO","CODIGO","CODIGO PRODUTO","MATERIAL","COD MATERIAL"}),base.columns[1])
-    obs_col=next((c for c,n in norm.items() if n in {"OBS","OBSERVACAO","COMENTARIO","TRATATIVA"}),base.columns[2])
-    out=pd.DataFrame({
-        "Projeto":base[projeto_col].map(_projeto_key),
-        "Produto":base[produto_col].map(_produto_key),
-        "OBS":base[obs_col].fillna("").astype(str).str.strip(),
-    })
-    out=out[out["Projeto"].ne("") & out["Produto"].ne("")].copy()
-    return out.drop_duplicates(["Projeto","Produto"],keep="last").reset_index(drop=True)
+    return _ler_carga_tratativas(uploaded,["Projeto","Produto","OBS"],[_projeto_key,_produto_key])
 
 def _tratativas_produto_request(method, params=None, payload=None, prefer=None, timeout=30):
     headers=_sb_headers().copy()

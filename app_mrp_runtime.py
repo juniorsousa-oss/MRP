@@ -94,30 +94,86 @@ def _projeto_key(valor):
     txt="" if pd.isna(valor) else str(valor).strip()
     return re.sub(r"\.0$","",txt)
 
-def _carregar_tratativas_arquivo(uploaded):
-    cols=["Projeto","OBS"]
+def _ler_carga_tratativas(uploaded,cols,normalizar_chaves):
+    import csv
+    from io import StringIO
+    from openpyxl import load_workbook
+
     if uploaded is None:
         return pd.DataFrame(columns=cols)
     nome=str(getattr(uploaded,"name","")).lower()
     dados=uploaded.getvalue()
+    esperados=[_texto_normalizado(col) for col in cols]
+    nomes=", ".join(cols)
+    erro_layout=f"Layout incompatível. Baixe o modelo desta seção e use somente as colunas {nomes}."
+
+    def _validar_cabecalho(row, *, excel=False):
+        normalizado=[_texto_normalizado(valor) for valor in row]
+        while excel and normalizado and not normalizado[-1]:
+            normalizado.pop()
+        if len(normalizado)!=len(esperados) or set(normalizado)!=set(esperados):
+            raise ValueError(erro_layout)
+        return [normalizado.index(col) for col in esperados]
+
+    def _validar_linhas(rows, *, excel=False):
+        rows=iter(rows)
+        cabecalho=next(rows,())
+        indices=_validar_cabecalho([cell.value for cell in cabecalho] if excel else cabecalho,excel=excel)
+        registros=[]
+        projetos=set()
+        for linha,raw in enumerate(rows,start=2):
+            if excel and any(cell.data_type=="f" or cell.data_type=="e" for cell in raw):
+                raise ValueError(f"Linha {linha}: use valores, sem fórmulas ou erros do Excel.")
+            valores=[cell.value for cell in raw] if excel else list(raw)
+            preenchidos=[v is not None and str(v).strip()!="" for v in valores]
+            if not any(preenchidos):
+                continue
+            if (not excel and len(valores)!=len(cols)) or any(preenchidos[len(cols):]):
+                raise ValueError(f"Linha {linha}: use somente as colunas {nomes}.")
+            if excel and len(valores)<len(cols):
+                valores.extend([None]*(len(cols)-len(valores)))
+            chave=tuple(fn(valores[idx]) for idx,fn in zip(indices,normalizar_chaves))
+            if not all(chave) or _texto_normalizado(chave[0])=="EXEMPLO":
+                raise ValueError(f"Linha {linha}: preencha os identificadores e remova o exemplo do modelo.")
+            if chave in projetos:
+                raise ValueError(f"Linha {linha}: identificador repetido. Mantenha uma linha por chave.")
+            projetos.add(chave)
+            obs=valores[indices[-1]]
+            registros.append((*chave,"" if obs is None else str(obs).strip()))
+        if not registros:
+            raise ValueError("A planilha não contém nenhuma tratativa para importar.")
+        return pd.DataFrame(registros,columns=cols)
+
     if nome.endswith(".csv"):
         try:
-            base=pd.read_csv(BytesIO(dados),sep=None,engine="python",dtype=str)
-        except Exception:
-            base=pd.read_csv(BytesIO(dados),sep=";",dtype=str)
-    else:
-        base=pd.read_excel(BytesIO(dados),dtype=str)
-    if base is None or base.empty or base.shape[1]<2:
-        return pd.DataFrame(columns=cols)
-    norm={c:_texto_normalizado(c) for c in base.columns}
-    projeto_col=next((c for c,n in norm.items() if n in {"PROJETO","NUMERO DO PROJETO","N PROJETO","Nº PROJETO","OP"}),base.columns[0])
-    obs_col=next((c for c,n in norm.items() if n in {"OBS","OBSERVACAO","COMENTARIO","TRATATIVA"}),base.columns[1])
-    out=pd.DataFrame({
-        "Projeto":base[projeto_col].map(_projeto_key),
-        "OBS":base[obs_col].fillna("").astype(str).str.strip(),
-    })
-    out=out[out["Projeto"].astype(str).str.strip().ne("")].copy()
-    return out.drop_duplicates("Projeto",keep="last").reset_index(drop=True)
+            texto=dados.decode("utf-8-sig")
+            for separador in (";",",","\t"):
+                rows=csv.reader(StringIO(texto,newline=""),delimiter=separador,strict=True)
+                try:
+                    _validar_cabecalho(next(rows,()))
+                except ValueError:
+                    continue
+                return _validar_linhas(csv.reader(StringIO(texto,newline=""),delimiter=separador,strict=True))
+        except (UnicodeError,csv.Error) as exc:
+            raise ValueError("CSV inválido. Use o modelo e salve o arquivo como CSV UTF-8.") from exc
+        raise ValueError(erro_layout)
+    if not nome.endswith((".xlsx",".xlsm")):
+        raise ValueError(erro_layout)
+    try:
+        workbook=load_workbook(BytesIO(dados),read_only=True,data_only=False,keep_links=False)
+    except Exception as exc:
+        raise ValueError("Não foi possível abrir o Excel. Use o modelo de Tratativa de Projetos.") from exc
+    try:
+        if len(workbook.sheetnames)!=1:
+            raise ValueError("O arquivo deve conter uma única aba, conforme o modelo desta seção.")
+        aba=workbook[workbook.sheetnames[0]]
+        aba.reset_dimensions()
+        return _validar_linhas(aba.iter_rows(),excel=True)
+    finally:
+        workbook.close()
+
+def _carregar_tratativas_arquivo(uploaded):
+    return _ler_carga_tratativas(uploaded,["Projeto","OBS"],[_projeto_key])
 
 def _tratativas_request(method, params=None, payload=None, prefer=None, timeout=30):
     headers=_sb_headers().copy()

@@ -6,18 +6,26 @@ from threading import Lock
 
 from mrp_integridade_compra import descricoes_por_codigo
 
-SNAPSHOT_FORMAT = b"MRP-SNAPSHOT-V9-COMPRA-TCTP-GRUPO-OP-OBS"
+SNAPSHOT_FORMAT = b"MRP-SNAPSHOT-V10-RESIDUO-QUANTIDADE"
+
+
+def snapshot_digest(refs, projects, products):
+    obs_projetos = json.dumps(
+        projects[["Projeto", "OBS"]].sort_values("Projeto").to_dict("records"),
+        ensure_ascii=False, sort_keys=True,
+    ).encode("utf-8")
+    obs_produtos = products.reindex(
+        columns=["Projeto", "Produto", "OBS", "Quantidade Resíduo"],
+    ).sort_values(["Projeto", "Produto"]).to_json(
+        orient="records", force_ascii=False,
+    ).encode("utf-8")
+    return sha256(
+        SNAPSHOT_FORMAT + b"".join(f.getvalue() for f in refs) + obs_projetos + obs_produtos,
+    ).hexdigest()
 
 
 def daily_key(refs, projects, products, day):
-    def observations(frame, cols):
-        return json.dumps(
-            frame[[*cols, "OBS"]].sort_values(list(cols)).to_dict("records"),
-            ensure_ascii=False, sort_keys=True,
-        ).encode("utf-8")
-    digest = sha256(SNAPSHOT_FORMAT + b"".join(f.getvalue() for f in refs)
-                    + observations(projects, ("Projeto",))
-                    + observations(products, ("Projeto", "Produto"))).hexdigest()
+    digest = snapshot_digest(refs, projects, products)
     return sha256(f"MRP-DIARIO|{day}|{digest}".encode("utf-8")).hexdigest()
 
 

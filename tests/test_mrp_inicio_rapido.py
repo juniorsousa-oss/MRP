@@ -1,5 +1,4 @@
 import hashlib
-import json
 import unittest
 from threading import Event
 from unittest.mock import patch
@@ -8,7 +7,7 @@ import pandas as pd
 
 from central_mrp_data import make_refs
 from mrp_engine_extract import montar_fonte_atual
-from mrp_inicio_rapido import SingleCalculation, calculate_validated, daily_key, snapshot_is_usable, update_needed
+from mrp_inicio_rapido import SingleCalculation, calculate_validated, daily_key, snapshot_digest, snapshot_is_usable, update_needed
 
 
 class StartupTests(unittest.TestCase):
@@ -21,14 +20,21 @@ class StartupTests(unittest.TestCase):
         return daily_key(make_refs({"signature":sig}), self.projects if project is None else project,
                          self.products if product is None else product, self.day)
 
-    def test_matches_legacy_confirmed_snapshot_key(self):
+    def test_compartilha_digest_com_calculo_direto(self):
         refs = make_refs({"signature":"v1"})
-        enc = lambda d: json.dumps(d,ensure_ascii=False,sort_keys=True).encode("utf-8")
-        legacy = hashlib.sha256(b"MRP-SNAPSHOT-V9-COMPRA-TCTP-GRUPO-OP-OBS"
-            + b"".join(x.getvalue() for x in refs)
-            + enc(self.projects[["Projeto","OBS"]].sort_values("Projeto").to_dict("records"))
-            + enc(self.products[["Projeto","Produto","OBS"]].sort_values(["Projeto","Produto"]).to_dict("records"))).hexdigest()
-        self.assertEqual(self.key(),hashlib.sha256(f"MRP-DIARIO|{self.day}|{legacy}".encode()).hexdigest())
+        digest = snapshot_digest(refs, self.projects, self.products)
+        self.assertEqual(self.key(), hashlib.sha256(f"MRP-DIARIO|{self.day}|{digest}".encode()).hexdigest())
+        self.assertIn("_mrp_sig=_fast_snapshot_digest(", montar_fonte_atual())
+
+    def test_estorno_sem_mudar_observacao_invalida_snapshot(self):
+        legado = self.products.assign(OBS="RESÍDUO", **{"Quantidade Resíduo":-1.0})
+        parcial = legado.assign(**{"Quantidade Resíduo":1.25})
+        estorno = legado.assign(**{"Quantidade Resíduo":None})
+        estado = {"ready":True, "output_stale":False}
+        for ativo in (legado, parcial):
+            self.assertTrue(update_needed(estado, self.key(product=ativo), self.key(product=estorno)))
+        self.assertTrue(update_needed(estado, self.key(product=legado), self.key(product=parcial)))
+        self.assertEqual(self.key(product=estorno), self.key(product=estorno.assign(**{"Atualizado em":"11:20"})))
 
     def test_inputs_and_treatments_both_invalidate(self):
         key = self.key()

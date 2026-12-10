@@ -162,6 +162,7 @@ class MotorPuroTests(unittest.TestCase):
 
     def test_remover_residuo_reintegra_material_sem_apagar_a_obs(self):
         args = list(self._entradas())
+        args[1]["Saldo em Estoque"] = 0.0
         args[7] = pd.DataFrame([{
             "Projeto": "20260123456", "Produto": "10000001",
             "OBS": "RESÍDUO", "Quantidade Resíduo": None,
@@ -170,8 +171,10 @@ class MotorPuroTests(unittest.TestCase):
         self.assertEqual(float(saidas["macro"].iloc[0]["Demanda S.A."]),2.0)
         detalhe=saidas["demanda_projeto"].iloc[0]
         self.assertEqual(float(detalhe["Necessidade"]),2.0)
-        self.assertIn("OBS PRODUTO: RESÍDUO",detalhe["Resumo"])
-        self.assertNotIn("RESÍDUO",detalhe["Ação"])
+        self.assertNotIn("RESÍDUO",detalhe["Resumo"])
+        self.assertEqual(detalhe["Ação"], "CRIAR S.C. 2 para semana 202641")
+        self.assertEqual(saidas["compras_mrp"]["qnt"].tolist(), [2])
+        self.assertEqual(args[7].iloc[0]["OBS"], "RESÍDUO")
 
     def test_limita_residuo_salvo_quando_pendencia_encolhe(self):
         args = list(self._entradas())

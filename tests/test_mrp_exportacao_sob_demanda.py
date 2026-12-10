@@ -18,7 +18,7 @@ class ExportacaoSobDemandaTests(unittest.TestCase):
         funcoes = {
             "render_validacao_compra_mrp", "_compra_botao_finalizar",
             "_compra_fechar", "_compra_menor_preco", "_compra_codigo",
-            "normalizar_compra_mrp",
+            "normalizar_compra_mrp", "_compra_resumo_revisao",
         }
         arvore = ast.parse(self.source)
         extraidas = "\n\n".join(
@@ -56,7 +56,9 @@ render_validacao_compra_mrp(df, "consulta", cadastro, snapshot_atual={"id":100})
         self.assertFalse(app.get("download_button"))
         self.assertTrue(app.button(key="consulta_compra_excel_inativo").disabled)
         self.assertEqual(list(app.dataframe[-1].value.columns),
-                         ["Material","Quantidade","Necessidade","OP","Prioridade","Valor mínimo"])
+                         ["Material","Quantidade","Data de necessidade","OP","Prioridade","Valor mínimo"])
+        self.assertEqual(app.dataframe[0].value["Data de necessidade"].tolist(),
+                         ["20/11/2026", "20/11/2026"])
         app.toggle(key="consulta_compra_campos_tecnicos").set_value(True).run()
         self.assertEqual(list(app.dataframe[-1].value.columns)[-4:],
                          ["PSY","Centro de custo","Observação","PRJ"])

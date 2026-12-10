@@ -20,6 +20,7 @@ names = {
     "_compra_codigo",
     "_preparar_compra_prioridades",
     "_compra_menor_preco",
+    "_compra_resumo_revisao",
     "_compra_excel_protheus",
     "_compra_agrupar_protheus",
     "excel_bytes",
@@ -308,3 +309,25 @@ print("MRP_COMPRA_PROTHEUS_PRODUTO_UNICO_MENOR_DATA_OP_VAZIA_OK")
 print("MRP_COMPRA_EXCEL_DATA_TEXTO_DD_MM_AAAA_OK")
 print("MRP_COMPRA_LAYOUT_STSUP25_PRIORIDADE_J_OK")
 print("MRP_COMPRA_ABRIR_FECHAR_VALIDADO")
+
+# Revisão por material: TC/TP sem OP no campo formal mantém a sua data.
+
+revisao_tctp=pd.DataFrame([
+    {"produto":"99990001","qnt":2,"data":"21/12/2026","op":"",
+     "obs":"MRP TC/TP - OPs: 99000001001","prioridade":"2","vunit":20.50},
+    {"produto":"99990001","qnt":1,"data":"08/01/2027","op":"99000001002",
+     "obs":"MRP","prioridade":"1","vunit":21.50},
+    {"produto":"99990002","qnt":4,"data":"21/12/2026","op":"",
+     "obs":"MRP TC/TP - OPs: 99000001001","prioridade":"2","vunit":5.0},
+    {"produto":"99990003","qnt":1,"data":"","op":"","obs":"","prioridade":"","vunit":0},
+])
+backup_revisao=revisao_tctp.copy(deep=True)
+resumo_revisao=namespace["_compra_resumo_revisao"](revisao_tctp).set_index("produto")
+assert resumo_revisao["Data de necessidade"].to_dict()=={
+    "99990001":"21/12/2026","99990002":"21/12/2026","99990003":"",
+}
+assert resumo_revisao["Qtd"].tolist()==[3,4,1]
+assert resumo_revisao["Prioridade"].tolist()==["2","2",""]
+assert resumo_revisao["Valor mínimo encontrado"].tolist()==[20.50,5,0]
+pd.testing.assert_frame_equal(revisao_tctp,backup_revisao)
+assert "Data de necessidade" in namespace["_compra_resumo_revisao"](revisao_tctp.iloc[0:0])

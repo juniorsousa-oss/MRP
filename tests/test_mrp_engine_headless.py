@@ -128,6 +128,63 @@ class MotorPuroTests(unittest.TestCase):
         for original, copia in zip(args, antes):
             pd.testing.assert_frame_equal(original, copia)
 
+    def test_residuo_parcial_rateia_uma_vez_e_preserva_compra(self):
+        args = list(self._entradas())
+        args[1]["Saldo em Estoque"] = 0.0
+        linhas = []
+        for projeto, semana, pendencia, cond in (
+            ("20260123456", 202642, 4.0, "NORMAL"),
+            ("20260123456", 202641, 2.0, "NORMAL"),
+            ("20260123456", 202641, 5.0, "CANCELADO"),
+            ("20260123457", 202641, 1.0, "NORMAL"),
+        ):
+            linha = args[2].iloc[0].to_dict()
+            linha.update(Projeto=projeto, Semana=semana, Pendência=pendencia, Condição=cond)
+            linha["Quantidade Solicitada"] = pendencia
+            linhas.append(linha)
+        args[2] = pd.DataFrame(linhas)
+        args[3] = args[2].copy()
+        args[7] = pd.DataFrame([{
+            "Projeto": "20260123456", "Produto": "10000001",
+            "OBS": "Observar embalagem de resíduo", "Quantidade Resíduo": 3.0,
+        }])
+        saidas = calcular_mrp(*args)
+        self.assertEqual(float(saidas["macro"].iloc[0]["Demanda S.A."]), 4.0)
+        semanas = saidas["proj"].set_index("Semana")["Demanda"]
+        self.assertEqual(float(semanas.loc[202641]), 1.0)
+        self.assertEqual(float(semanas.loc[202642]), 3.0)
+        detalhe = saidas["demanda_projeto"]
+        self.assertEqual(float(detalhe["Necessidade"].sum()), 4.0)
+        parcial = detalhe.loc[detalhe["Necessidade"].eq(3.0)].iloc[0]
+        self.assertIn("RESÍDUO PRODUTO: 1", parcial["Resumo"])
+        self.assertIn("CRIAR S.C. 3", parcial["Ação"])
+        self.assertAlmostEqual(saidas["compras_mrp"]["qnt"].sum(), 4.0)
+
+    def test_remover_residuo_reintegra_material_sem_apagar_a_obs(self):
+        args = list(self._entradas())
+        args[7] = pd.DataFrame([{
+            "Projeto": "20260123456", "Produto": "10000001",
+            "OBS": "RESÍDUO", "Quantidade Resíduo": None,
+        }])
+        saidas=calcular_mrp(*args)
+        self.assertEqual(float(saidas["macro"].iloc[0]["Demanda S.A."]),2.0)
+        detalhe=saidas["demanda_projeto"].iloc[0]
+        self.assertEqual(float(detalhe["Necessidade"]),2.0)
+        self.assertIn("OBS PRODUTO: RESÍDUO",detalhe["Resumo"])
+        self.assertNotIn("RESÍDUO",detalhe["Ação"])
+
+    def test_limita_residuo_salvo_quando_pendencia_encolhe(self):
+        args = list(self._entradas())
+        args[7] = pd.DataFrame([{
+            "Projeto": "20260123456", "Produto": "10000001",
+            "OBS": "Classificação persistida antes da nova base", "Quantidade Resíduo": 8.0,
+        }])
+        saidas=calcular_mrp(*args)
+        detalhe=saidas["demanda_projeto"].iloc[0]
+        self.assertEqual(float(detalhe["Necessidade"]),0.0)
+        self.assertEqual(detalhe["Ação"],"RESÍDUO PRODUTO 2")
+        self.assertTrue(saidas["compras_mrp"].empty)
+
 
 if __name__ == "__main__":
     unittest.main()

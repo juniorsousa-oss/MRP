@@ -24,7 +24,14 @@ from mrp_avulsas_validacao import identificacao_valida
 st.set_page_config(layout="wide")
 perfil_fixture=st.query_params.get("perfil","ADMIN")
 def _mrp_avulsas_call(action,payload=None):
-    assert action=="list", "A fixture nunca permite escrita"
+    if action=="pedido_tratar":
+        assert perfil_fixture=="OPERADOR"
+        assert payload["pedido_id"]=="1"
+        assert payload["acao"]=="SEPARAR"
+        assert payload["itens_ids"]==[1], "Somente o item marcado pode ser enviado"
+        st.session_state.fixture_item_separado=True
+        return {"estado":"PENDENTE","quantidade_itens":1}
+    assert action=="list", "A fixture não consulta nem grava dados reais"
     states=("PENDENTE","SEPARADA","ENTREGUE","ENTREGUE","RECUSADA")
     requests=[{"id":str(i),"numero":40+i,"estado":state,"finalidade":"TRANSFERENCIA",
               "criado_em":"2026-11-25T15:00:00Z","entregue_em":"2026-11-25T16:00:00Z",
@@ -35,7 +42,12 @@ def _mrp_avulsas_call(action,payload=None):
     rows=[{"id":int(p["id"]),"pedido_id":p["id"],"status":"ABERTA",
             "codigo":"00000042","descricao":"Cabo de teste","quantidade":1}
             for p in requests]
+    if st.session_state.get("fixture_item_separado"):
+        rows[0]["status"]="ATENDIDA"
+    rows.append({"id":12,"pedido_id":"1","status":"ABERTA","codigo":"00000043",
+                 "descricao":"Conector de teste","quantidade":2})
     return {"role":perfil_fixture,"pedidos":requests,"rows":rows,"snapshot_id":"42",
+            "atendimento_por_item":True,
             "conferencias_finais":[{"pedido_id":"4","procedimento":"TRANSFERENCIA",
                                    "documento_referencia":"DOC-FICTICIO"}]}
 def excel_bytes(_):return b"fake"
@@ -64,6 +76,15 @@ def check(browser, url, width, role):
         if role=="OPERADOR":
             expect(sep).to_be_visible()
             expect(p.get_by_role("button",name="RECUSAR SOLICITAÇÃO")).to_be_visible()
+            first=p.get_by_role("checkbox",name="00000042 · Cabo de teste · Qtd. 1")
+            second=p.get_by_role("checkbox",name="00000043 · Conector de teste · Qtd. 2")
+            expect(first).to_be_visible()
+            expect(second).not_to_be_checked()
+            first.check()
+            sep.click()
+            expect(first).to_have_count(0)
+            expect(second).to_be_visible()
+            expect(second).not_to_be_checked()
         else:
             expect(sep).to_have_count(0)
         p.get_by_role("button",name="Voltar à fila").click()

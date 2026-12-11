@@ -5,6 +5,7 @@ _pedido_view_end=_source.index('\nif _mrp_page=="SOLICITAÇÕES AVULSAS":',_pedi
 _pedido_nova_view = """def _mrp_avulsas_view():
     import re as _av_re
     import uuid as _av_uuid
+    from mrp_avulsas_validacao import etapa_item_avulso
     st.markdown('<style> .mrp-ped-hero{background:linear-gradient(110deg,#102c43,#1b5264); color:#fff;padding:19px 24px;border-radius:16px;margin:9px 0 17px} .mrp-ped-hero h2{color:#fff!important;font-size:24px!important;margin:4px 0 7px;font-weight:800} .mrp-ped-hero p{color:#e2f0f5!important;font-size:13px!important;margin:0} .mrp-ped-kicker{color:#a8e5e2;font-size:10px;letter-spacing:1.5px;font-weight:800} .mrp-ped-section{margin:16px 0 10px;padding:8px 13px;border-left:4px solid #193f59} .mrp-ped-section strong{font-size:18px;color:#17374e} .mrp-ped-section span{display:block;font-size:10px;color:#be3943;font-weight:800;letter-spacing:1px} .st-key-mrp_avulsa_area_selecao{border:2px solid #4a8293!important; background:rgba(229,242,246,.64)!important;border-radius:17px!important; padding:19px!important;box-shadow:0 5px 19px rgba(12,46,64,.09)} .st-key-mrp_avulsa_confirmacao{border:2px solid #285b76!important; border-radius:15px!important;padding:16px!important;background:rgba(232,241,247,.60)} .st-key-mrp_avulsa_area_selecao [data-testid="stForm"]{border:0!important;padding:0!important} div[data-testid="stMetric"]{border-radius:12px!important;min-height:84px!important} .mrp-ped-meta{font-size:12px;color:#547082;margin:8px 0 14px} .mrp-ped-item-head{font-size:11px;color:#667a8c;font-weight:750} .mrp-ped-item{padding:10px 4px;border-bottom:1px solid #d9e4eb} @media(max-width:780px){.mrp-ped-hero{padding:15px}.mrp-ped-hero h2{font-size:20px!important}} </style>',unsafe_allow_html=True)
     try:
         dados=_mrp_avulsas_call("list")
@@ -194,6 +195,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                         "CÓDIGO":str(filho.get("codigo") or ""),
                         "DESCRIÇÃO":str(filho.get("descricao") or ""),
                         "QTD":float(filho.get("quantidade") or 0),
+                        "SITUAÇÃO DO ITEM":etapa_item_avulso(p,filho),
                         "UNITÁRIO R$":_preco,
                         "TOTAL R$":_subtotal,
                         "CONDIÇÃO GARANTIA":_condicao_garantia_relatorio(p,filho),
@@ -215,7 +217,19 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                 # procurar um formulario escondido no fim da fila.
                 if perfil=="OPERADOR" and p.get("estado")=="PENDENTE":
                     st.markdown("**TRATATIVA DA "+proto+"**")
+                    _modo_por_item=bool(dados.get("atendimento_por_item"))
+                    _disponiveis=[i for i in filhos if i.get("status")=="ABERTA" and i.get("id")]
+                    _selecao_separar=[]
                     with st.form("mrp_avulsa_atender_"+str(p["id"]),enter_to_submit=False):
+                        if _modo_por_item:
+                            st.caption("Marque apenas os itens efetivamente separados. A quantidade indicada é a da linha.")
+                            for _item in _disponiveis:
+                                _id_item=int(_item["id"])
+                                _nome_item=str(_item.get("codigo") or "")+" · "+str(_item.get("descricao") or "")
+                                _qtd_item=str(_item.get("quantidade") or "").replace(".",",")
+                                if st.checkbox(_nome_item+" · Qtd. "+_qtd_item,
+                                               key="separar_avulsa_"+str(p["id"])+"_"+str(_id_item)):
+                                    _selecao_separar.append(_id_item)
                         _obs=st.text_input("OBSERVAÇÃO / MOTIVO DA RECUSA",
                             key="obs_pedido_"+str(p["id"]))
                         _a,_b=st.columns(2)
@@ -226,19 +240,24 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                     if _sep or _rec:
                         if _rec and len(_obs.strip())<5:
                             st.error("A recusa exige motivo de pelo menos 5 caracteres.")
+                        elif _sep and _modo_por_item and not _selecao_separar:
+                            st.error("Marque ao menos um material realmente separado.")
                         else:
                             try:
                                 _resp=_mrp_avulsas_call("pedido_tratar",{
                                     "pedido_id":p["id"],
                                     "acao":"RECUSAR" if _rec else "SEPARAR",
                                     "observacao":_obs.strip(),
+                                    **({"itens_ids":_selecao_separar} if _sep and _modo_por_item else {}),
                                 })
                                 if _rec:
                                     _msg="Recusa registrada para "+proto+"."
                                 else:
                                     _email_status=str(_resp.get("email_status") or "")
                                     _msg="Separação confirmada para "+proto+". "
-                                    _msg+=("E-mail aceito pelo serviço."
+                                    _msg+=("Os itens não selecionados continuam pendentes."
+                                      if _resp.get("estado")=="PENDENTE" else
+                                      "E-mail aceito pelo serviço."
                                       if _email_status=="ACEITO" else
                                       "E-mail ainda não configurado."
                                       if _email_status=="NAO_CONFIGURADO" else

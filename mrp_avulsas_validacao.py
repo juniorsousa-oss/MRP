@@ -32,3 +32,17 @@ def identificacao_valida(valor: object, minimo: int = 1) -> bool:
     if _PREFIXOS.match(txt) or re.fullmatch(r"[-_./x\s]+", txt):
         return False
     return True
+
+
+def etapa_item_avulso(pedido: dict, item: dict) -> str:
+    """Use o estado real do item; pedidos antigos não têm data por linha."""
+    estado_item = str(item.get("status") or "").upper()
+    if estado_item == "RECUSADA":
+        return "Recusado"
+    if item.get("entregue_em"):
+        return "Entregue"
+    if estado_item == "ATENDIDA":
+        return "Entregue" if pedido.get("estado") == "ENTREGUE" else "Separado"
+    if estado_item == "ABERTA":
+        return "Pendente"
+    return "Sem informação"

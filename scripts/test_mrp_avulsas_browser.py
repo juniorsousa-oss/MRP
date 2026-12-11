@@ -30,6 +30,7 @@ def _mrp_avulsas_call(action,payload=None):
         if payload["acao"]=="SEPARAR":
             assert payload["itens_ids"]==[1], "Somente o item marcado pode ser enviado"
             assert payload["observacao"]=="Sem saldo no endereço"
+            assert payload["total_itens_abertos"]==2
             st.session_state.fixture_parcial="SEPARADA"
             return {"estado":"SEPARADA","quantidade_itens":1,"quantidade_recusada":1}
         assert payload["acao"]=="ENTREGAR"

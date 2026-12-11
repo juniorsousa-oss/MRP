@@ -254,7 +254,8 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                                     "pedido_id":p["id"],
                                     "acao":"RECUSAR" if _rec else "SEPARAR",
                                     "observacao":_obs.strip(),
-                                    **({"itens_ids":_selecao_separar} if _sep and _modo_por_item else {}),
+                                    **({"itens_ids":_selecao_separar,"total_itens_abertos":len(_disponiveis)}
+                                       if _sep and _modo_por_item else {}),
                                 })
                                 if _rec:
                                     _msg="Recusa registrada para "+proto+"."

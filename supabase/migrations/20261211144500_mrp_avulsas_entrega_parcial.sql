@@ -1,7 +1,7 @@
 -- Atendimento parcial: os itens não separados são recusados com motivo, no mesmo protocolo.
 -- Sem baixa ou movimentação no Protheus. Mantém a trava de reserva e os e-mails do fluxo existente.
 create function public.mrp_avulsa_separar_por_item_seguro(
- p_pedido_id uuid, p_actor uuid, p_itens bigint[], p_motivo text
+ p_pedido_id uuid, p_actor uuid, p_itens bigint[], p_motivo text, p_total_abertos integer
 ) returns jsonb language plpgsql security invoker set search_path='' as $$
 declare
  v_pedido public.mrp_avulsas_pedidos%rowtype;
@@ -20,6 +20,7 @@ begin
  if not found or v_pedido.estado<>'PENDENTE' then raise exception 'PEDIDO_JA_TRATADO_OU_INEXISTENTE'; end if;
  select count(*), count(*) filter(where id=any(p_itens))
  into v_total,v_validos from public.mrp_solicitacoes_avulsas where pedido_id=p_pedido_id and status='ABERTA';
+ if p_total_abertos is distinct from v_total then raise exception 'LISTA_DESATUALIZADA_RECARREGUE_A_SOLICITACAO'; end if;
  if v_validos<>v_escolhidos then raise exception 'ITENS_INVALIDOS_OU_JA_TRATADOS'; end if;
  if v_total>v_escolhidos and length(v_motivo)<5 then raise exception 'MOTIVO_RECUSA_OBRIGATORIO_5_A_1000_CARACTERES'; end if;
 
@@ -52,8 +53,8 @@ begin
    'quantidade_itens',v_escolhidos,'quantidade_recusada',v_total-v_escolhidos);
 end;
 $$;
-revoke all on function public.mrp_avulsa_separar_por_item_seguro(uuid,uuid,bigint[],text) from public,anon,authenticated;
-grant execute on function public.mrp_avulsa_separar_por_item_seguro(uuid,uuid,bigint[],text) to service_role;
+revoke all on function public.mrp_avulsa_separar_por_item_seguro(uuid,uuid,bigint[],text,integer) from public,anon,authenticated;
+grant execute on function public.mrp_avulsa_separar_por_item_seguro(uuid,uuid,bigint[],text,integer) to service_role;
 
 -- A partir da entrega, as rotinas existentes operam somente nas linhas não recusadas.
 CREATE OR REPLACE FUNCTION public.mrp_avulsa_entregar_com_custos_seguro(p_pedido_id uuid, p_actor uuid, p_psys text, p_cr text, p_aprovador text, p_precos jsonb)

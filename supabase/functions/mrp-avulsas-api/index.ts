@@ -318,9 +318,11 @@ Deno.serve(async (req) => {
       if(!["SEPARAR","RECUSAR","ENTREGAR"].includes(acao))
         return fail("ACAO_INVALIDA");
       const itensIds=input.itens_ids;
+      const totalItensAbertos=input.total_itens_abertos;
       const selecionaItens=acao==="SEPARAR"&&itensIds!==undefined;
       if(selecionaItens && (!Array.isArray(itensIds)||itensIds.length<1||itensIds.length>500||
-        itensIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(itensIds).size!==itensIds.length))
+        itensIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(itensIds).size!==itensIds.length||
+        !Number.isSafeInteger(totalItensAbertos)||totalItensAbertos<itensIds.length||totalItensAbertos>500))
         return fail("ITENS_SELECIONADOS_INVALIDOS");
       // Para pedidos antigos, recuperar o preco da coluna M e gravar no item
       // NA MESMA transacao da entrega; para novos, preservar o preco ja registrado.
@@ -356,7 +358,7 @@ Deno.serve(async (req) => {
             p_precos:precosEntrega,
           })
         : selecionaItens ? await admin.rpc("mrp_avulsa_separar_por_item_seguro",{
-            p_pedido_id:pedidoId,p_actor:userId,p_itens:itensIds,p_motivo:observacao,
+            p_pedido_id:pedidoId,p_actor:userId,p_itens:itensIds,p_motivo:observacao,p_total_abertos:totalItensAbertos,
           })
         : await admin.rpc("mrp_avulsa_pedido_tratar_seguro",{
             p_pedido_id:pedidoId,p_actor:userId,p_acao:acao,p_obs:observacao,

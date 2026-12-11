@@ -172,7 +172,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                         _situacao=str(_evento.get("status") or "")
                         _tipo=str(_evento.get("tipo") or "")
                         st.caption("E-mail "+_tipo.lower()+": "+_situacao)
-                        if _situacao not in {"ACEITO","ENVIANDO"} and st.button(
+                        if _situacao not in {"ACEITO","ENVIANDO"} and p.get("estado")!="RECUSADA" and st.button(
                             "TENTAR REENVIAR E-MAIL · "+_tipo,
                             key="email_retry_"+str(p["id"])+"_"+_tipo+"_"+grupo,
                         ):
@@ -274,6 +274,38 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                             except Exception as exc:
                                 st.error("Não foi possível registrar a tratativa: "+str(exc))
                 if perfil=="OPERADOR" and p.get("estado")=="SEPARADA":
+                    _separados_entrega={int(i["id"]):i for i in filhos if i.get("id") and i.get("status")!="RECUSADA"}
+                    _retiraveis={_id:i for _id,i in _separados_entrega.items() if i.get("status")=="ATENDIDA"}
+                    if dados.get("retirada_item_separado") and _retiraveis:
+                        st.markdown("**RETIRAR ITEM SEPARADO**")
+                        st.caption("Se algum item não puder ser entregue, retire-o antes de confirmar a entrega.")
+                        def _rotulo_retirada(_id):
+                            _i=_retiraveis[_id]
+                            return str(_i.get("codigo") or "")+" · "+str(_i.get("descricao") or "")+" · Qtd. "+str(_i.get("quantidade")).replace(".",",")
+                        with st.form("mrp_avulsa_retirar_"+str(p["id"]),enter_to_submit=False):
+                            _retirar_ids=st.multiselect("Itens a retirar da entrega",list(_retiraveis),
+                                format_func=_rotulo_retirada,key="itens_retirar_"+str(p["id"]))
+                            _motivo_retirada=st.text_area("Motivo da retirada",max_chars=1000,
+                                key="motivo_retirar_"+str(p["id"]))
+                            st.caption("Itens retirados ficam como recusados. Se não sobrar nenhum item, a S.A. será recusada.")
+                            _retirar=st.form_submit_button("RETIRAR ITENS DA ENTREGA",use_container_width=True)
+                        if _retirar:
+                            if not _retirar_ids:
+                                st.error("Selecione pelo menos um item para retirar.")
+                            elif len(_motivo_retirada.strip())<5:
+                                st.error("Informe o motivo da retirada (mínimo de 5 caracteres).")
+                            else:
+                                try:
+                                    _retirada=_mrp_avulsas_call("pedido_tratar",{
+                                        "pedido_id":p["id"],"acao":"RETIRAR_ITENS",
+                                        "itens_ids":_retirar_ids,"total_itens_separados":len(_retiraveis),
+                                        "observacao":_motivo_retirada.strip(),
+                                    })
+                                    _resultado_retirada="S.A. recusada: não restou nenhum item separado." if _retirada.get("estado")=="RECUSADA" else "O restante continua disponível para entrega."
+                                    st.session_state["_mrp_avulsas_operador_retorno"]=str(_retirada["quantidade_retirada"])+" item(ns) retirado(s) da entrega da "+proto+". "+_resultado_retirada
+                                    st.rerun()
+                                except Exception as exc:
+                                    st.error("Não foi possível retirar os itens: "+str(exc))
                     st.markdown("**CONFIRMAR ENTREGA DA "+proto+"**")
                     with st.form("mrp_avulsa_entregar_"+str(p["id"]),enter_to_submit=False):
                         _psys=str(p.get("psys") or "")
@@ -299,7 +331,8 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                             ("Confirmo a entrega física apenas dos itens separados nesta S.A."
                              if any(i.get("status")=="RECUSADA" for i in filhos)
                              else "Confirmo a entrega física de todos os materiais desta S.A."),
-                            key="confirmar_entrega_"+str(p["id"]),
+                            key="confirmar_entrega_"+str(p["id"])
+                                +("_"+",".join(map(str,sorted(_separados_entrega))) if dados.get("retirada_item_separado") else ""),
                         )
                         _entregar=st.form_submit_button("CONFIRMAR ENTREGA",
                             type="primary",use_container_width=True)
@@ -316,6 +349,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                             try:
                                 _resp=_mrp_avulsas_call("pedido_tratar",{
                                     "pedido_id":p["id"],"acao":"ENTREGAR",
+                                    **({"itens_ids":list(_separados_entrega)} if dados.get("retirada_item_separado") else {}),
                                     "psys":_psys.strip(),"cr":_cr.strip(),
                                     "aprovador":_aprovador.strip(),
                                 })

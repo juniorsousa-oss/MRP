@@ -27,6 +27,7 @@ create table public.mrp_avulsas_conferencias_finais(
  confere_movimentacao boolean,confere_documento boolean,observacao text,confirmado_por uuid);
 grant select,update,insert on all tables in schema public to service_role;
 \i supabase/migrations/20261211144500_mrp_avulsas_entrega_parcial.sql
+\i supabase/migrations/20261211145200_mrp_avulsas_retirar_item_separado.sql
 create trigger av_iniciar_garantia after update of estado on public.mrp_avulsas_pedidos
  for each row execute function public.mrp_avulsa_iniciar_garantia_entregue();
 insert into public.user_roles values ('00000000-0000-0000-0000-000000000001','OPERADOR'),
@@ -39,6 +40,13 @@ insert into public.mrp_solicitacoes_avulsas(id,pedido_id,status,codigo) values
  (1,'00000000-0000-0000-0000-000000000011','ABERTA','A'),
  (2,'00000000-0000-0000-0000-000000000011','ABERTA','B'),
  (3,'00000000-0000-0000-0000-000000000022','ABERTA','C');
+insert into public.mrp_avulsas_pedidos(id,estado,finalidade,criado_por,separado_em) values
+ ('00000000-0000-0000-0000-000000000033','SEPARADA','TRANSFERENCIA','00000000-0000-0000-0000-000000000003',now()),
+ ('00000000-0000-0000-0000-000000000044','SEPARADA','TRANSFERENCIA','00000000-0000-0000-0000-000000000003',now());
+insert into public.mrp_solicitacoes_avulsas(id,pedido_id,status,codigo,atendido_em) values
+ (4,'00000000-0000-0000-0000-000000000033','ATENDIDA','D',now()),
+ (5,'00000000-0000-0000-0000-000000000033','ATENDIDA','E',now()),
+ (6,'00000000-0000-0000-0000-000000000044','ATENDIDA','F',now());
 set local role service_role;
 do $test$
 declare
@@ -92,4 +100,49 @@ begin
  assert (select count(*) from public.mrp_avulsas_garantia_regularizacoes where pedido_id=p)=1;
 end;
 $test$;
+do $retirada$
+declare
+ p uuid:='00000000-0000-0000-0000-000000000033';
+ pu uuid:='00000000-0000-0000-0000-000000000044';
+ u uuid:='00000000-0000-0000-0000-000000000001';
+ a uuid:='00000000-0000-0000-0000-000000000002';
+ r jsonb;
+begin
+ assert not has_function_privilege('authenticated','public.mrp_avulsa_retirar_item_separado_seguro(uuid,uuid,bigint[],text,integer)','EXECUTE');
+ assert not has_function_privilege('anon','public.mrp_avulsa_entregar_conferida_seguro(uuid,uuid,text,text,text,jsonb,bigint[])','EXECUTE');
+ begin perform public.mrp_avulsa_retirar_item_separado_seguro(p,a,array[5]::bigint[],'Material avariado',2);
+   raise exception 'falhou: admin autorizado';
+ exception when others then assert sqlerrm='OPERADOR_OBRIGATORIO',sqlerrm; end;
+ begin perform public.mrp_avulsa_retirar_item_separado_seguro(p,u,array[5]::bigint[],'Não',2);
+   raise exception 'falhou: motivo ausente';
+ exception when others then assert sqlerrm='MOTIVO_RECUSA_OBRIGATORIO_5_A_1000_CARACTERES',sqlerrm; end;
+ begin perform public.mrp_avulsa_retirar_item_separado_seguro(p,u,array[6]::bigint[],'Material avariado',2);
+   raise exception 'falhou: item de outro pedido';
+ exception when others then assert sqlerrm='ITEM_NAO_SEPARADO_OU_FORA_DA_SOLICITACAO',sqlerrm; end;
+ r:=public.mrp_avulsa_retirar_item_separado_seguro(p,u,array[5]::bigint[],'Material avariado',2);
+ assert r->>'estado'='SEPARADA' and r->>'quantidade_retirada'='1' and r->>'quantidade_separada'='1';
+ assert (select status='RECUSADA' and atendido_em is not null and recusado_em is not null
+   and recusado_por=u and observacao_atendimento='Material avariado' from public.mrp_solicitacoes_avulsas where id=5);
+ assert (select count(*) from public.mrp_avulsas_eventos where pedido_id=p and item_id=5 and evento='RETIRAR_ITEM_SEPARADO')=1;
+ assert (select count(*) from public.mrp_avulsas_email_eventos where pedido_id=p)=0;
+ begin perform public.mrp_avulsa_entregar_conferida_seguro(p,u,'','','','{}',array[4,5]::bigint[]);
+   raise exception 'falhou: entregou lista desatualizada';
+ exception when others then assert sqlerrm='LISTA_DESATUALIZADA_RECARREGUE_A_SOLICITACAO',sqlerrm; end;
+ begin perform public.mrp_avulsa_entregar_conferida_seguro(p,u,'','','','{}',null);
+   raise exception 'falhou: cliente antigo entregou lista desatualizada';
+ exception when others then assert sqlerrm='LISTA_DESATUALIZADA_RECARREGUE_A_SOLICITACAO',sqlerrm; end;
+ r:=public.mrp_avulsa_entregar_conferida_seguro(p,u,'','','','{"D":5,"E":50}',array[4]::bigint[]);
+ assert r->>'quantidade_itens'='1';
+ assert (select valor_unitario_ref is null and status='RECUSADA' from public.mrp_solicitacoes_avulsas where id=5);
+ begin perform public.mrp_avulsa_retirar_item_separado_seguro(p,u,array[4]::bigint[],'Material avariado',1);
+   raise exception 'falhou: retirou depois da entrega';
+ exception when others then assert sqlerrm='RETIRADA_PERMITIDA_APENAS_ANTES_DA_ENTREGA',sqlerrm; end;
+ r:=public.mrp_avulsa_retirar_item_separado_seguro(pu,u,array[6]::bigint[],'Material avariado',1);
+ assert r->>'estado'='RECUSADA' and r->>'quantidade_separada'='0';
+ assert (select separado_em is not null and entregue_em is null from public.mrp_avulsas_pedidos where id=pu);
+ begin perform public.mrp_avulsa_entregar_conferida_seguro(pu,u,'','','','{}',array[6]::bigint[]);
+   raise exception 'falhou: entregou uma solicitação totalmente recusada';
+ exception when others then assert sqlerrm='PEDIDO_AINDA_NAO_SEPARADO',sqlerrm; end;
+end;
+$retirada$;
 rollback;

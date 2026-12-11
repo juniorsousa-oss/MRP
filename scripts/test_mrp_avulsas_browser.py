@@ -28,12 +28,21 @@ def _mrp_avulsas_call(action,payload=None):
         assert perfil_fixture=="OPERADOR"
         assert payload["pedido_id"]=="1"
         if payload["acao"]=="SEPARAR":
-            assert payload["itens_ids"]==[1], "Somente o item marcado pode ser enviado"
+            assert payload["itens_ids"]==[1,13], "Somente os itens marcados podem ser enviados"
             assert payload["observacao"]=="Sem saldo no endereço"
-            assert payload["total_itens_abertos"]==2
+            assert payload["total_itens_abertos"]==3
             st.session_state.fixture_parcial="SEPARADA"
-            return {"estado":"SEPARADA","quantidade_itens":1,"quantidade_recusada":1}
+            return {"estado":"SEPARADA","quantidade_itens":2,"quantidade_recusada":1}
+        if payload["acao"]=="RETIRAR_ITENS":
+            assert st.session_state.fixture_parcial=="SEPARADA"
+            assert payload["itens_ids"]==[13]
+            assert payload["total_itens_separados"]==2
+            assert payload["observacao"]=="Material avariado"
+            st.session_state.fixture_retirada=True
+            return {"estado":"SEPARADA","quantidade_retirada":1,"quantidade_separada":1}
         assert payload["acao"]=="ENTREGAR"
+        assert st.session_state.fixture_retirada
+        assert payload["itens_ids"]==[1]
         assert st.session_state.fixture_parcial=="SEPARADA"
         st.session_state.fixture_parcial="ENTREGUE"
         return {"estado":"ENTREGUE","quantidade_itens":1}
@@ -55,7 +64,12 @@ def _mrp_avulsas_call(action,payload=None):
     rows.append({"id":12,"pedido_id":"1","status":"RECUSADA" if partial else "ABERTA",
                  "observacao_atendimento":"Sem saldo no endereço" if partial else "",
                  "codigo":"00000043","descricao":"Conector de teste","quantidade":2})
+    retirada=st.session_state.get("fixture_retirada")
+    rows.append({"id":13,"pedido_id":"1","status":"RECUSADA" if retirada else "ATENDIDA" if partial else "ABERTA",
+                 "observacao_atendimento":"Material avariado" if retirada else "",
+                 "codigo":"00000044","descricao":"Disjuntor de teste","quantidade":3})
     return {"role":perfil_fixture,"pedidos":requests,"rows":rows,"snapshot_id":"42",
+            "retirada_item_separado":True,
             "atendimento_por_item":True,
             "conferencias_finais":[{"pedido_id":"4","procedimento":"TRANSFERENCIA",
                                    "documento_referencia":"DOC-FICTICIO"}]}
@@ -91,6 +105,7 @@ def check(browser, url, width, role):
             expect(first_label).to_be_visible()
             expect(second).not_to_be_checked()
             first_label.click()
+            p.get_by_text("00000044 · Disjuntor de teste · Qtd. 3",exact=True).click()
             expect(first).to_be_checked()
             sep.click()
             expect(p.get_by_text("Informe o motivo da recusa dos itens não marcados",exact=False)).to_be_visible()
@@ -98,6 +113,16 @@ def check(browser, url, width, role):
             sep.click()
             expect(p.get_by_text("SEPARAÇÃO PARCIAL",exact=True)).to_be_visible()
             expect(first).to_have_count(0)
+            retirar=p.get_by_role("button",name="RETIRAR ITENS DA ENTREGA",exact=True)
+            expect(retirar).to_be_visible()
+            combo=p.locator(".st-key-itens_retirar_1").get_by_role("combobox")
+            combo.click()
+            p.get_by_role("option",name="00000044 · Disjuntor de teste · Qtd. 3",exact=True).click()
+            retirar.click()
+            expect(p.get_by_text("Informe o motivo da retirada",exact=False)).to_be_visible()
+            p.get_by_role("textbox",name="Motivo da retirada",exact=True).fill("Material avariado")
+            retirar.click()
+            expect(p.get_by_text("1 item(ns) retirado(s) da entrega",exact=False)).to_be_visible()
             delivery_label=p.get_by_text("Confirmo a entrega física apenas dos itens separados nesta S.A.",exact=True)
             expect(delivery_label).to_be_visible()
             delivery_label.click()
@@ -105,6 +130,7 @@ def check(browser, url, width, role):
             expect(p.get_by_text("ENTREGA PARCIAL",exact=True)).to_be_visible()
         else:
             expect(sep).to_have_count(0)
+            expect(p.get_by_role("button",name="RETIRAR ITENS DA ENTREGA")).to_have_count(0)
         p.get_by_role("button",name="Voltar à fila").click()
         expect(busca).to_have_value("000041")
         if role=="ADMIN":

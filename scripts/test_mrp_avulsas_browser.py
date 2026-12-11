@@ -27,10 +27,15 @@ def _mrp_avulsas_call(action,payload=None):
     if action=="pedido_tratar":
         assert perfil_fixture=="OPERADOR"
         assert payload["pedido_id"]=="1"
-        assert payload["acao"]=="SEPARAR"
-        assert payload["itens_ids"]==[1], "Somente o item marcado pode ser enviado"
-        st.session_state.fixture_item_separado=True
-        return {"estado":"PENDENTE","quantidade_itens":1}
+        if payload["acao"]=="SEPARAR":
+            assert payload["itens_ids"]==[1], "Somente o item marcado pode ser enviado"
+            assert payload["observacao"]=="Sem saldo no endereço"
+            st.session_state.fixture_parcial="SEPARADA"
+            return {"estado":"SEPARADA","quantidade_itens":1,"quantidade_recusada":1}
+        assert payload["acao"]=="ENTREGAR"
+        assert st.session_state.fixture_parcial=="SEPARADA"
+        st.session_state.fixture_parcial="ENTREGUE"
+        return {"estado":"ENTREGUE","quantidade_itens":1}
     assert action=="list", "A fixture não consulta nem grava dados reais"
     states=("PENDENTE","SEPARADA","ENTREGUE","ENTREGUE","RECUSADA")
     requests=[{"id":str(i),"numero":40+i,"estado":state,"finalidade":"TRANSFERENCIA",
@@ -42,10 +47,13 @@ def _mrp_avulsas_call(action,payload=None):
     rows=[{"id":int(p["id"]),"pedido_id":p["id"],"status":"ABERTA",
             "codigo":"00000042","descricao":"Cabo de teste","quantidade":1}
             for p in requests]
-    if st.session_state.get("fixture_item_separado"):
+    partial=st.session_state.get("fixture_parcial")
+    if partial:
+        requests[0]["estado"]=partial
         rows[0]["status"]="ATENDIDA"
-    rows.append({"id":12,"pedido_id":"1","status":"ABERTA","codigo":"00000043",
-                 "descricao":"Conector de teste","quantidade":2})
+    rows.append({"id":12,"pedido_id":"1","status":"RECUSADA" if partial else "ABERTA",
+                 "observacao_atendimento":"Sem saldo no endereço" if partial else "",
+                 "codigo":"00000043","descricao":"Conector de teste","quantidade":2})
     return {"role":perfil_fixture,"pedidos":requests,"rows":rows,"snapshot_id":"42",
             "atendimento_por_item":True,
             "conferencias_finais":[{"pedido_id":"4","procedimento":"TRANSFERENCIA",
@@ -79,15 +87,21 @@ def check(browser, url, width, role):
             first=p.get_by_role("checkbox",name="00000042 · Cabo de teste · Qtd. 1")
             second=p.get_by_role("checkbox",name="00000043 · Conector de teste · Qtd. 2")
             first_label=p.get_by_text("00000042 · Cabo de teste · Qtd. 1",exact=True)
-            second_label=p.get_by_text("00000043 · Conector de teste · Qtd. 2",exact=True)
             expect(first_label).to_be_visible()
             expect(second).not_to_be_checked()
             first_label.click()
             expect(first).to_be_checked()
             sep.click()
+            expect(p.get_by_text("Informe o motivo da recusa dos itens não marcados",exact=False)).to_be_visible()
+            p.get_by_role("textbox",name="OBSERVAÇÃO / MOTIVO DA RECUSA").fill("Sem saldo no endereço")
+            sep.click()
+            expect(p.get_by_text("SEPARAÇÃO PARCIAL",exact=True)).to_be_visible()
             expect(first).to_have_count(0)
-            expect(second_label).to_be_visible()
-            expect(second).not_to_be_checked()
+            delivery_label=p.get_by_text("Confirmo a entrega física apenas dos itens separados nesta S.A.",exact=True)
+            expect(delivery_label).to_be_visible()
+            delivery_label.click()
+            p.get_by_role("button",name="CONFIRMAR ENTREGA",exact=True).click()
+            expect(p.get_by_text("ENTREGA PARCIAL",exact=True)).to_be_visible()
         else:
             expect(sep).to_have_count(0)
         p.get_by_role("button",name="Voltar à fila").click()

@@ -317,12 +317,17 @@ Deno.serve(async (req) => {
         return fail("PEDIDO_INVALIDO");
       if(!["SEPARAR","RECUSAR","ENTREGAR"].includes(acao))
         return fail("ACAO_INVALIDA");
+      const itensIds=input.itens_ids;
+      const selecionaItens=acao==="SEPARAR"&&itensIds!==undefined;
+      if(selecionaItens && (!Array.isArray(itensIds)||itensIds.length<1||itensIds.length>500||
+        itensIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(itensIds).size!==itensIds.length))
+        return fail("ITENS_SELECIONADOS_INVALIDOS");
       // Para pedidos antigos, recuperar o preco da coluna M e gravar no item
       // NA MESMA transacao da entrega; para novos, preservar o preco ja registrado.
       let precosEntrega:Record<string,number>={};
       if(acao==="ENTREGAR"){
         const {data:preItens,error:preErro}=await admin.from("mrp_solicitacoes_avulsas")
-          .select("codigo").eq("pedido_id",pedidoId);
+          .select("codigo").eq("pedido_id",pedidoId).neq("status","RECUSADA");
         if(preErro)return fail("ITENS_DA_ENTREGA_INDISPONIVEIS",500);
         if(!preItens?.length)return fail("PEDIDO_SEM_MATERIAIS",409);
         try{
@@ -349,6 +354,9 @@ Deno.serve(async (req) => {
             p_cr:String(input.cr||"").trim(),
             p_aprovador:String(input.aprovador||"").trim(),
             p_precos:precosEntrega,
+          })
+        : selecionaItens ? await admin.rpc("mrp_avulsa_separar_por_item_seguro",{
+            p_pedido_id:pedidoId,p_actor:userId,p_itens:itensIds,p_motivo:observacao,
           })
         : await admin.rpc("mrp_avulsa_pedido_tratar_seguro",{
             p_pedido_id:pedidoId,p_actor:userId,p_acao:acao,p_obs:observacao,
@@ -677,6 +685,7 @@ Deno.serve(async (req) => {
       avisos.push(...(eventos||[]));
     }
     return json({ ok: true, data: {
+      atendimento_por_item:true,
       pedidos:pedidos||[], email_eventos:avisos, conferencias_finais:conferencias,
       garantia_regularizacoes:garantiaRegularizacoes,
       custo_referencia:{status:custos.status,coluna:custos.coluna,

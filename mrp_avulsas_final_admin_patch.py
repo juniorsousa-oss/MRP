@@ -60,7 +60,7 @@ _av_final_section = '''    if perfil=="ADMIN":
                     for _chave, _valor in _dados_identificacao.items():
                         if _valor != "NA":
                             st.write("**"+_chave+":** "+str(_valor))
-                    _items_final = _itens_pedido(_p)
+                    _items_final = [i for i in _itens_pedido(_p) if i.get("status")!="RECUSADA"]
                     if _items_final:
                         st.dataframe(pd.DataFrame([{
                             "CÓDIGO": str(_i.get("codigo") or ""),
@@ -280,11 +280,11 @@ _campos_relatorio = '''                    "SITUAÇÃO":_situacao,
                     "ASTEC REALIZADA": (
                         "SIM" if _garantias_por_item.get(str(_item.get("id")), {}).get("astec_confirmado_em")
                         else "NÃO"
-                    ) if _pedido.get("finalidade")=="GARANTIA" else "N/A",
+                    ) if _pedido.get("finalidade")=="GARANTIA" and _situacao!="RECUSADA" else "N/A",
                     "VALIDAÇÃO FINAL": (
                         "SIM" if _conferencias_por_pedido.get(str(_pedido.get("id")), {}).get("confirmado_em")
                         else "NÃO"
-                    ),'''
+                    ) if _situacao!="RECUSADA" else "N/A",'''
 _source = _source.replace(_tabela_anchor,_campos_relatorio,1)
 
 _initial_anchor = '    def _tabela_geral_solicitacoes(_lista):'

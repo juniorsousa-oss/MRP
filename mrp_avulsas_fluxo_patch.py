@@ -97,6 +97,8 @@ _pedido_nova_view = """def _mrp_avulsas_view():
         }
     def _situacao_pedido(p,filhos):
         estado=str(p.get("estado") or "")
+        if estado in {"SEPARADA","ENTREGUE"} and any(i.get("status")=="RECUSADA" for i in filhos):
+            return ("ENTREGA PARCIAL" if estado=="ENTREGUE" else "SEPARAÇÃO PARCIAL")
         if estado!="LEGADO":return estado or "SEM STATUS"
         statuses=[str(i.get("status") or "") for i in filhos]
         if "ABERTA" in statuses:return "AGUARDANDO SEPARAÇÃO"
@@ -105,7 +107,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
         if statuses:return "TRATATIVA PARCIAL"
         return "SEM STATUS"
     def _condicao_garantia(pedido,material):
-        if pedido.get("finalidade")!="GARANTIA" or pedido.get("estado")!="ENTREGUE":
+        if pedido.get("finalidade")!="GARANTIA" or pedido.get("estado")!="ENTREGUE" or material.get("status")=="RECUSADA":
             return ""
         _codigo=str(material.get("destino_garantia") or "AGUARDANDO_RETORNO").upper()
         return {
@@ -116,7 +118,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
     def _condicao_garantia_relatorio(pedido,material):
         # "NA" para finalidades fora da garantia. Para garantia não entregue,
         # o retorno ainda não pode ser classificado (não é campo inaplicável).
-        if pedido.get("finalidade")!="GARANTIA":
+        if pedido.get("finalidade")!="GARANTIA" or material.get("status")=="RECUSADA":
             return "NA"
         return _condicao_garantia(pedido,material) or "AGUARDANDO ENTREGA"
     def _mostrar_pedidos(lista,vazio,filtrar_itens=None,grupo="geral"):
@@ -196,6 +198,8 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                         "DESCRIÇÃO":str(filho.get("descricao") or ""),
                         "QTD":float(filho.get("quantidade") or 0),
                         "SITUAÇÃO DO ITEM":etapa_item_avulso(p,filho),
+                        "MOTIVO DA RECUSA":str(filho.get("observacao_atendimento") or "")
+                            if filho.get("status")=="RECUSADA" else "",
                         "UNITÁRIO R$":_preco,
                         "TOTAL R$":_subtotal,
                         "CONDIÇÃO GARANTIA":_condicao_garantia_relatorio(p,filho),
@@ -222,7 +226,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                     _selecao_separar=[]
                     with st.form("mrp_avulsa_atender_"+str(p["id"]),enter_to_submit=False):
                         if _modo_por_item:
-                            st.caption("Marque apenas os itens efetivamente separados. A quantidade indicada é a da linha.")
+                            st.caption("Marque os itens separados. Os não marcados serão recusados; informe o motivo abaixo.")
                             for _item in _disponiveis:
                                 _id_item=int(_item["id"])
                                 _nome_item=str(_item.get("codigo") or "")+" · "+str(_item.get("descricao") or "")
@@ -241,7 +245,9 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                         if _rec and len(_obs.strip())<5:
                             st.error("A recusa exige motivo de pelo menos 5 caracteres.")
                         elif _sep and _modo_por_item and not _selecao_separar:
-                            st.error("Marque ao menos um material realmente separado.")
+                            st.error("Marque ao menos um material ou use Recusar solicitação.")
+                        elif _sep and _modo_por_item and len(_selecao_separar)<len(_disponiveis) and len(_obs.strip())<5:
+                            st.error("Informe o motivo da recusa dos itens não marcados (mínimo de 5 caracteres).")
                         else:
                             try:
                                 _resp=_mrp_avulsas_call("pedido_tratar",{
@@ -255,9 +261,9 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                                 else:
                                     _email_status=str(_resp.get("email_status") or "")
                                     _msg="Separação confirmada para "+proto+". "
-                                    _msg+=("Os itens não selecionados continuam pendentes."
-                                      if _resp.get("estado")=="PENDENTE" else
-                                      "E-mail aceito pelo serviço."
+                                    if _resp.get("quantidade_recusada"):
+                                        _msg+=str(_resp["quantidade_recusada"])+" item(ns) recusado(s). "
+                                    _msg+=("E-mail aceito pelo serviço."
                                       if _email_status=="ACEITO" else
                                       "E-mail ainda não configurado."
                                       if _email_status=="NAO_CONFIGURADO" else
@@ -289,7 +295,9 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                         else:
                             st.error("Finalidade não cadastrada. Regularize antes da entrega.")
                         _confirmar=st.checkbox(
-                            "Confirmo a entrega física de todos os materiais desta S.A.",
+                            ("Confirmo a entrega física apenas dos itens separados nesta S.A."
+                             if any(i.get("status")=="RECUSADA" for i in filhos)
+                             else "Confirmo a entrega física de todos os materiais desta S.A."),
                             key="confirmar_entrega_"+str(p["id"]),
                         )
                         _entregar=st.form_submit_button("CONFIRMAR ENTREGA",
@@ -321,16 +329,17 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                                 st.rerun()
                             except Exception as exc:
                                 st.error("Não foi possível confirmar a entrega: "+str(exc))
-                if perfil=="CONSULTA" and p.get("estado")=="ENTREGUE" and p.get("finalidade")=="GARANTIA" and filhos:
+                _entregues_garantia=[i for i in filhos if i.get("status")!="RECUSADA"]
+                if perfil=="CONSULTA" and p.get("estado")=="ENTREGUE" and p.get("finalidade")=="GARANTIA" and _entregues_garantia:
                     st.markdown("**CONDIÇÃO DOS MATERIAIS DE GARANTIA**")
                     st.caption("Cada material inicia como AGUARDANDO RETORNO. "
                                "Registre quando ele for UTILIZADO ou DEVOLVIDO; "
                                "a solicitação permanece no histórico.")
                     _choices={str(i["codigo"])+" · "+str(i.get("descricao") or "")+
-                      " (#"+str(i["id"])+")":int(i["id"]) for i in filhos}
+                      " (#"+str(i["id"])+")":int(i["id"]) for i in _entregues_garantia}
                     _alvo=st.selectbox("MATERIAL",list(_choices),key="garantia_item_"+str(p["id"])+"_"+grupo)
                     _id_escolhido=_choices[_alvo]
-                    _item_escolhido=next(i for i in filhos if int(i["id"])==_id_escolhido)
+                    _item_escolhido=next(i for i in _entregues_garantia if int(i["id"])==_id_escolhido)
                     _regularizacao_item=next(
                         (g for g in (dados.get("garantia_regularizacoes") or [])
                          if int(g.get("item_id") or 0)==_id_escolhido),
@@ -754,14 +763,14 @@ _pedido_nova_view = """def _mrp_avulsas_view():
             _filhos=_itens_pedido(_pedido)
             for _item in _filhos:
                 _estado_item=str(_item.get("status") or "").upper()
-                if str(_pedido.get("estado") or "")=="ENTREGUE":
+                if _estado_item=="RECUSADA":
+                    _situacao="RECUSADA"
+                elif str(_pedido.get("estado") or "")=="ENTREGUE":
                     _situacao="ENTREGUE"
                 elif _estado_item=="ABERTA":
                     _situacao="AGUARDANDO SEPARAÇÃO"
                 elif _estado_item=="ATENDIDA":
                     _situacao="SEPARADA"
-                elif _estado_item=="RECUSADA":
-                    _situacao="RECUSADA"
                 else:
                     _situacao=_situacao_pedido(_pedido,_filhos)
                 _linhas.append({
@@ -820,7 +829,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                 _demais.append(_pedido)
                 continue
             _garantias.append(_pedido)
-            _filhos=_itens_pedido(_pedido)
+            _filhos=[i for i in _itens_pedido(_pedido) if i.get("status")!="RECUSADA"]
             _pend=[i for i in _filhos if str(i.get("destino_garantia") or
                     "AGUARDANDO_RETORNO").upper() not in {"UTILIZADO","DEVOLVIDO"}]
             _con=[i for i in _filhos if str(i.get("destino_garantia") or "").upper()

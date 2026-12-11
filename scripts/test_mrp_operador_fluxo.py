@@ -37,7 +37,9 @@ assert '"mrp_avulsa_entregar_"+str(p["id"])' in ms
 assert 'if perfil=="OPERADOR"' in ms
 api=(root/"supabase/functions/mrp-avulsas-api/index.ts").read_text("utf-8")
 assert 'if (role !== "OPERADOR") return fail("OPERADOR_REQUIRED",403)' in api
-assert '"mrp_avulsa_entregar_com_custos_seguro"' in api
+assert '"mrp_avulsa_entregar_conferida_seguro"' in api
+assert '"mrp_avulsa_retirar_item_separado_seguro"' in api
+assert '"RETIRAR ITENS DA ENTREGA"' in ms
 assert 'custosEntrega.valorPorCodigo.get(String(item.codigo)) ?? 0' in api
 assert '"mrp_avulsa_pedido_tratar_seguro"' in api
 assert 'p_precos:precosEntrega' in api

@@ -315,15 +315,31 @@ Deno.serve(async (req) => {
       const observacao=String(input.observacao||"").trim();
       if(!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(pedidoId))
         return fail("PEDIDO_INVALIDO");
-      if(!["SEPARAR","RECUSAR","ENTREGAR"].includes(acao))
+      if(!["SEPARAR","RECUSAR","ENTREGAR","RETIRAR_ITENS"].includes(acao))
         return fail("ACAO_INVALIDA");
       const itensIds=input.itens_ids;
       const totalItensAbertos=input.total_itens_abertos;
       const selecionaItens=acao==="SEPARAR"&&itensIds!==undefined;
-      if(selecionaItens && (!Array.isArray(itensIds)||itensIds.length<1||itensIds.length>500||
-        itensIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(itensIds).size!==itensIds.length||
-        !Number.isSafeInteger(totalItensAbertos)||totalItensAbertos<itensIds.length||totalItensAbertos>500))
+      const retiraItens=acao==="RETIRAR_ITENS";
+      const confereEntrega=acao==="ENTREGAR"&&itensIds!==undefined;
+      const totalItensSeparados=input.total_itens_separados;
+      if((selecionaItens||retiraItens||confereEntrega) &&
+        (!Array.isArray(itensIds)||itensIds.length<1||itensIds.length>500||
+         itensIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(itensIds).size!==itensIds.length))
         return fail("ITENS_SELECIONADOS_INVALIDOS");
+      if(selecionaItens && (!Number.isSafeInteger(totalItensAbertos)||
+        totalItensAbertos<itensIds.length||totalItensAbertos>500))return fail("ITENS_SELECIONADOS_INVALIDOS");
+      if(retiraItens){
+        if(!Number.isSafeInteger(totalItensSeparados)||totalItensSeparados<itensIds.length||
+          totalItensSeparados>500)return fail("ITENS_SELECIONADOS_INVALIDOS");
+        if(observacao.length<5||observacao.length>1000)return fail("MOTIVO_RECUSA_OBRIGATORIO_5_A_1000_CARACTERES");
+        const retirada=await admin.rpc("mrp_avulsa_retirar_item_separado_seguro",{
+          p_pedido_id:pedidoId,p_actor:userId,p_itens:itensIds,p_motivo:observacao,
+          p_total_separados:totalItensSeparados,
+        });
+        if(retirada.error)return fail(retirada.error.message,409);
+        return json({ok:true,data:retirada.data});
+      }
       // Para pedidos antigos, recuperar o preco da coluna M e gravar no item
       // NA MESMA transacao da entrega; para novos, preservar o preco ja registrado.
       let precosEntrega:Record<string,number>={};
@@ -350,12 +366,12 @@ Deno.serve(async (req) => {
       // A RPC registra dados da finalidade, custos de itens legados e entrega,
       // tudo atomicamente. Separacao/recusa continuam na RPC operacional.
       const {data,error}=acao==="ENTREGAR"
-        ? await admin.rpc("mrp_avulsa_entregar_com_custos_seguro",{
+        ? await admin.rpc("mrp_avulsa_entregar_conferida_seguro",{
             p_pedido_id:pedidoId,p_actor:userId,
             p_psys:String(input.psys||"").trim(),
             p_cr:String(input.cr||"").trim(),
             p_aprovador:String(input.aprovador||"").trim(),
-            p_precos:precosEntrega,
+            p_precos:precosEntrega,p_itens:confereEntrega?itensIds:null,
           })
         : selecionaItens ? await admin.rpc("mrp_avulsa_separar_por_item_seguro",{
             p_pedido_id:pedidoId,p_actor:userId,p_itens:itensIds,p_motivo:observacao,p_total_abertos:totalItensAbertos,
@@ -687,7 +703,7 @@ Deno.serve(async (req) => {
       avisos.push(...(eventos||[]));
     }
     return json({ ok: true, data: {
-      atendimento_por_item:true,
+      atendimento_por_item:true, retirada_item_separado:true,
       pedidos:pedidos||[], email_eventos:avisos, conferencias_finais:conferencias,
       garantia_regularizacoes:garantiaRegularizacoes,
       custo_referencia:{status:custos.status,coluna:custos.coluna,

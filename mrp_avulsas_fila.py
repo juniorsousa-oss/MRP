@@ -82,10 +82,13 @@ export default function({data,parentElement,setTriggerValue}) {
 def preparar_fila(pedidos, itens, protocolo, hora, finalidades, estados_legados=None, conferencia=None):
     """Recebe somente as solicitações já autorizadas para o perfil pela API."""
     contagens = {}
+    recusadas = set()
     for item in itens:
         chave = str(item.get("pedido_id") or "")
         if chave:
             contagens[chave] = contagens.get(chave, 0) + 1
+            if item.get("status") == "RECUSADA":
+                recusadas.add(chave)
     rows = []
     for p in pedidos:
         id_ = str(p.get("id") or "")
@@ -93,6 +96,8 @@ def preparar_fila(pedidos, itens, protocolo, hora, finalidades, estados_legados=
             continue
         estado = conferencia or (estados_legados or {}).get(id_) or str(p.get("estado") or "LEGADO")
         label, cls = STATUS.get(estado, STATUS["LEGADO"])
+        if id_ in recusadas and estado in {"SEPARADA", "ENTREGUE"}:
+            label = "Entrega parcial" if estado == "ENTREGUE" else "Separação parcial"
         rows.append({
             "id": id_, "numero": protocolo(p), "data": hora(p.get("entregue_em") if conferencia else p.get("criado_em")) or "—",
             "solicitante": str(p.get("solicitante") or "—"),

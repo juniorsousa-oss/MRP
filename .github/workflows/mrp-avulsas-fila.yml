@@ -22,4 +22,18 @@ jobs:
           python -m scripts.test_mrp_operador_fluxo
           python -m scripts.test_mrp_conferencia_final_admin
           python -m scripts.test_mrp_excecao_reserva
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/mrp-avulsas-api/index.ts
+      - run: deno test supabase/functions/mrp-avulsas-api/email_test.ts
+      - name: Testar transação e garantia em PostgreSQL isolado
+        run: |
+          docker run --rm -d --name mrp-avulsa-postgres -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD:/work:ro" -w /work postgres:16
+          trap 'docker stop mrp-avulsa-postgres >/dev/null || true' EXIT
+          for i in {1..30}; do
+            if docker exec mrp-avulsa-postgres psql -h localhost -U postgres -c "select 1" >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec mrp-avulsa-postgres psql -h localhost -U postgres -f scripts/test_mrp_avulsas_parcial_pg.sql
       - run: python -m scripts.test_mrp_avulsas_browser

@@ -1,0 +1,95 @@
+\set ON_ERROR_STOP on
+begin;
+create role anon;
+create role authenticated;
+create role service_role;
+create table public.user_roles(user_id uuid primary key, role text not null);
+create table public.mrp_avulsas_pedidos(
+ id uuid primary key, estado text not null, finalidade text, criado_por uuid,
+ psys text, cr text, aprovador text, separado_por uuid, separado_em timestamptz,
+ entregue_por uuid, entregue_em timestamptz, observacao_operador text
+);
+create table public.mrp_solicitacoes_avulsas(
+ id bigint primary key, pedido_id uuid references public.mrp_avulsas_pedidos,
+ status text not null, codigo text not null, atendido_por uuid, atendido_em timestamptz,
+ recusado_por uuid, recusado_em timestamptz, observacao_atendimento text,
+ valor_unitario_ref numeric, destino_garantia text, destino_garantia_em timestamptz, destino_garantia_por uuid
+);
+create table public.mrp_avulsas_eventos(pedido_id uuid,item_id bigint,evento text,
+ autor uuid,observacao text,criado_em timestamptz default now());
+create table public.mrp_avulsas_email_eventos(pedido_id uuid,tipo text,primary key(pedido_id,tipo));
+create table public.mrp_avulsas_garantia_regularizacoes(
+ item_id bigint primary key,pedido_id uuid,astec_documento text,astec_confirmado_por uuid,
+ astec_confirmado_em timestamptz default now(),movimento_final_tipo text,movimento_final_documento text,
+ movimento_final_confirmado_por uuid,movimento_final_confirmado_em timestamptz);
+create table public.mrp_avulsas_conferencias_finais(
+ pedido_id uuid primary key,procedimento text,documento_referencia text,confere_materiais boolean,
+ confere_movimentacao boolean,confere_documento boolean,observacao text,confirmado_por uuid);
+grant select,update,insert on all tables in schema public to service_role;
+\i supabase/migrations/20261211144500_mrp_avulsas_entrega_parcial.sql
+create trigger av_iniciar_garantia after update of estado on public.mrp_avulsas_pedidos
+ for each row execute function public.mrp_avulsa_iniciar_garantia_entregue();
+insert into public.user_roles values ('00000000-0000-0000-0000-000000000001','OPERADOR'),
+ ('00000000-0000-0000-0000-000000000002','ADMIN'),
+ ('00000000-0000-0000-0000-000000000003','CONSULTA');
+insert into public.mrp_avulsas_pedidos(id,estado,finalidade,psys,criado_por) values
+ ('00000000-0000-0000-0000-000000000011','PENDENTE','GARANTIA','OP 0000','00000000-0000-0000-0000-000000000003'),
+ ('00000000-0000-0000-0000-000000000022','PENDENTE','TRANSFERENCIA',null,'00000000-0000-0000-0000-000000000003');
+insert into public.mrp_solicitacoes_avulsas(id,pedido_id,status,codigo) values
+ (1,'00000000-0000-0000-0000-000000000011','ABERTA','A'),
+ (2,'00000000-0000-0000-0000-000000000011','ABERTA','B'),
+ (3,'00000000-0000-0000-0000-000000000022','ABERTA','C');
+set local role service_role;
+do $test$
+declare
+ p uuid:='00000000-0000-0000-0000-000000000011';
+ u uuid:='00000000-0000-0000-0000-000000000001';
+ a uuid:='00000000-0000-0000-0000-000000000002';
+ c uuid:='00000000-0000-0000-0000-000000000003';
+ r jsonb;
+begin
+ assert not has_function_privilege('anon','public.mrp_avulsa_separar_por_item_seguro(uuid,uuid,bigint[],text,integer)','EXECUTE');
+ assert not has_function_privilege('authenticated','public.mrp_avulsa_separar_por_item_seguro(uuid,uuid,bigint[],text,integer)','EXECUTE');
+ begin perform public.mrp_avulsa_separar_por_item_seguro(p,a,array[1]::bigint[],'Sem saldo',2);
+   raise exception 'falhou: admin autorizado';
+ exception when others then assert sqlerrm='OPERADOR_OBRIGATORIO',sqlerrm; end;
+ begin perform public.mrp_avulsa_separar_por_item_seguro(p,u,array[1,3]::bigint[],'Sem saldo',2);
+   raise exception 'falhou: item de outro pedido aceito';
+ exception when others then assert sqlerrm='ITENS_INVALIDOS_OU_JA_TRATADOS',sqlerrm; end;
+ begin perform public.mrp_avulsa_separar_por_item_seguro(p,u,array[1,1]::bigint[],'Sem saldo',2);
+   raise exception 'falhou: item duplicado aceito';
+ exception when others then assert sqlerrm='ITENS_INVALIDOS_OU_JA_TRATADOS',sqlerrm; end;
+ begin perform public.mrp_avulsa_separar_por_item_seguro(p,u,array[1]::bigint[],' ',2);
+   raise exception 'falhou: falta de motivo aceita';
+ exception when others then assert sqlerrm='MOTIVO_RECUSA_OBRIGATORIO_5_A_1000_CARACTERES',sqlerrm; end;
+ begin perform public.mrp_avulsa_separar_por_item_seguro(p,u,array[1]::bigint[],'Sem saldo',1);
+   raise exception 'falhou: lista incompleta aceita';
+ exception when others then assert sqlerrm='LISTA_DESATUALIZADA_RECARREGUE_A_SOLICITACAO',sqlerrm; end;
+ assert (select count(*) from public.mrp_solicitacoes_avulsas where status='ABERTA')=3;
+ r:=public.mrp_avulsa_separar_por_item_seguro(p,u,array[1]::bigint[],'Sem saldo no endereço',2);
+ assert r->>'estado'='SEPARADA' and r->>'quantidade_recusada'='1';
+ assert (select status='ATENDIDA' and atendido_por=u from public.mrp_solicitacoes_avulsas where id=1);
+ assert (select status='RECUSADA' and recusado_por=u and observacao_atendimento='Sem saldo no endereço'
+         from public.mrp_solicitacoes_avulsas where id=2);
+ assert (select status='ABERTA' from public.mrp_solicitacoes_avulsas where id=3);
+ assert (select count(*) from public.mrp_avulsas_eventos where pedido_id=p and item_id=2 and evento='RECUSAR_ITEM')=1;
+ begin perform public.mrp_avulsa_separar_por_item_seguro(p,u,array[1]::bigint[],'Sem saldo',2);
+   raise exception 'falhou: repetiu a operação';
+ exception when others then assert sqlerrm='PEDIDO_JA_TRATADO_OU_INEXISTENTE',sqlerrm; end;
+ r:=public.mrp_avulsa_entregar_com_custos_seguro(p,u,'','','','{"A":4,"B":20}');
+ assert r->>'quantidade_itens'='1';
+ assert (select valor_unitario_ref=4 and destino_garantia='AGUARDANDO_RETORNO' from public.mrp_solicitacoes_avulsas where id=1);
+ assert (select valor_unitario_ref is null and destino_garantia is null from public.mrp_solicitacoes_avulsas where id=2);
+ assert (select count(*) from public.mrp_avulsas_email_eventos where pedido_id=p)=2;
+ r:=public.mrp_avulsa_garantia_ast_ec_seguro(p,a,'');
+ assert r->>'itens'='1';
+ begin perform public.mrp_avulsa_garantia_resultado_seguro(2,c,'UTILIZADO');
+   raise exception 'falhou: garantia indevida em item recusado';
+ exception when others then assert sqlerrm='ITEM_GARANTIA_NAO_DISPONIVEL',sqlerrm; end;
+ perform public.mrp_avulsa_garantia_resultado_seguro(1,c,'UTILIZADO');
+ r:=public.mrp_avulsa_garantia_movimento_final_seguro(1,a,'');
+ assert (r->>'conferencia_final_concluida')::boolean;
+ assert (select count(*) from public.mrp_avulsas_garantia_regularizacoes where pedido_id=p)=1;
+end;
+$test$;
+rollback;

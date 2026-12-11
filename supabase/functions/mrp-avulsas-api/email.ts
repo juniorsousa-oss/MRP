@@ -122,7 +122,7 @@ export async function notificarEmail(admin:any,pedidoId:string,tipo:TipoEmail):P
      (tipo==="ENTREGUE"&&pedido.estado!=="ENTREGUE"))
     throw Error("PEDIDO_NAO_ESTA_NO_STATUS_DA_NOTIFICACAO");
   const {data:itens,error:itemsError}=await admin.from("mrp_solicitacoes_avulsas")
-    .select("codigo,descricao,quantidade,valor_unitario_ref").eq("pedido_id",pedidoId)
+    .select("codigo,descricao,quantidade,valor_unitario_ref").eq("pedido_id",pedidoId).neq("status","RECUSADA")
     .order("id",{ascending:true});
   if(itemsError||!itens)throw Error("ITENS_DO_PEDIDO_INDISPONIVEIS");
   const mensagem=montarEmail(pedido,itens,tipo);

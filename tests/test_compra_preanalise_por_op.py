@@ -177,28 +177,28 @@ class CompraPreAnalisePorOpTests(unittest.TestCase):
         entrada["vunit"]=[0,19.5,32.8,0,0]
         r=construir_relatorio_compra_por_op(entrada,self.desc)
         detalhe=r["DETALHE OP"]
-        self.assertIn("Valor mínimo encontrado",detalhe.columns)
+        self.assertIn("Valor referência",detalhe.columns)
         self.assertEqual(detalhe.loc[
             (detalhe["OP"]=="26007206007")
             & (detalhe["Código"]=="00000158"),
-            "Valor mínimo encontrado",
+            "Valor referência",
         ].tolist(),[0.0,19.5])
         m=r["MATERIAIS OP"]
         self.assertEqual(m.loc[
             (m["OP"]=="26007206007")
             & (m["Código"]=="00000158"),
-            "Valor mínimo encontrado",
+            "Valor referência",
         ].iloc[0],19.5)
         self.assertEqual(m.loc[
             m["Código"]=="00000295",
-            "Valor mínimo encontrado",
+            "Valor referência",
         ].iloc[0],0)
         self.assertEqual(m["Quantidade"].sum(),39)
 
     def test_pre_analise_arquivo_legado_sem_vunit_exibe_zero(self):
         r=construir_relatorio_compra_por_op(self.entrada,self.desc)
-        self.assertTrue(r["DETALHE OP"]["Valor mínimo encontrado"].eq(0).all())
-        self.assertTrue(r["MATERIAIS OP"]["Valor mínimo encontrado"].eq(0).all())
+        self.assertTrue(r["DETALHE OP"]["Valor referência"].eq(0).all())
+        self.assertTrue(r["MATERIAIS OP"]["Valor referência"].eq(0).all())
 
     def test_campos_analise_nao_sao_carga_protheus(self):
         r = construir_relatorio_compra_por_op(self.entrada, self.desc)
@@ -744,7 +744,7 @@ class LayoutPreAnaliseTests(unittest.TestCase):
         self.assertEqual(len(ws.conditional_formatting), 2)
         esperado = planilhas["MATERIAIS OP"]
         for i, linha in enumerate(esperado.to_dict("records"), 6):
-            for j, nome in ((1,"OP"),(2,"Código"),(4,"Quantidade"),(5,"Valor mínimo encontrado"),(9,"Prioridade"),(12,"Parecer do analista"),(13,"Observações da análise")):
+            for j, nome in ((1,"OP"),(2,"Código"),(4,"Quantidade"),(5,"Valor referência"),(9,"Prioridade"),(12,"Parecer do analista"),(13,"Observações da análise")):
                 valor = ws.cell(i,j).value
                 self.assertEqual(valor if valor is not None else "", linha[nome])
             self.assertIsInstance(ws.cell(i,8).value, datetime)

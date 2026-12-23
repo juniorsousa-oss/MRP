@@ -34,7 +34,7 @@ if _source.count("MRP-CALC-V4-COMPRA-TCTP-GRUPO")!=1:
     raise RuntimeError("Custos avulsos: assinatura do MRP nao localizada.")
 _source=_source.replace(
     "MRP-CALC-V4-COMPRA-TCTP-GRUPO",
-    "MRP-CALC-V6-CUSTO-CADASTROS-COLUNA-M",
+    "MRP-CALC-V7-VALOR-REFERENCIA-W",
     1,
 )
 '''

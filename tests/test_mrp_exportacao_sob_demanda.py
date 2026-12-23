@@ -44,8 +44,8 @@ def _compra_excel_protheus(aptos):
             + extraidas
             + """
 df = pd.DataFrame([
-    {"produto":"00000158", "qnt":3, "data":"20/11/2026", "op":"26007206007", "prioridade":"1", "vunit":10},
-    {"produto":"00000295", "qnt":2, "data":"20/11/2026", "op":"26031401001", "prioridade":"2", "vunit":30},
+    {"produto":"00000158", "qnt":3, "data":"20/11/2026", "op":"26007206007", "prioridade":"1", "vunit":10,"origem_vunit":"Valor referência"},
+    {"produto":"00000295", "qnt":2, "data":"20/11/2026", "op":"26031401001", "prioridade":"2", "vunit":30,"origem_vunit":"Valor referência"},
 ])
 cadastro = pd.DataFrame({"Código":[158, 295], "Descrição":["Cabo", "Conector"]})
 render_validacao_compra_mrp(df, "consulta", cadastro, snapshot_atual={"id":100})
@@ -56,7 +56,7 @@ render_validacao_compra_mrp(df, "consulta", cadastro, snapshot_atual={"id":100})
         self.assertFalse(app.get("download_button"))
         self.assertTrue(app.button(key="consulta_compra_excel_inativo").disabled)
         self.assertEqual(list(app.dataframe[-1].value.columns),
-                         ["Material","Quantidade","Data de necessidade","OP","Prioridade","Valor mínimo"])
+                         ["Material","Quantidade","Data de necessidade","OP","Prioridade","Valor referência"])
         self.assertEqual(app.dataframe[0].value["Data de necessidade"].tolist(),
                          ["20/11/2026", "20/11/2026"])
         app.toggle(key="consulta_compra_campos_tecnicos").set_value(True).run()

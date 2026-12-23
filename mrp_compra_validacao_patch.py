@@ -28,12 +28,12 @@ _source = _source.replace(_cad_old, _cad_new)
 
 _compra_replace(
     'cols=["produto","qnt","data","psy","cc","op","obs","prioridade"]',
-    'cols=["produto","qnt","data","psy","cc","op","obs","prioridade","prj","vunit"]',
+    'cols=["produto","qnt","data","psy","cc","op","obs","prioridade","prj","vunit","origem_vunit"]',
     "Coluna PRJ no normalizador",
 )
 _compra_replace(
     'for c in ["psy","cc","op","obs","prioridade"]:',
-    'for c in ["psy","cc","op","obs","prioridade","prj"]:',
+    'for c in ["psy","cc","op","obs","prioridade","prj","origem_vunit"]:',
     "Normalizacao da PRJ",
 )
 _compra_replace(
@@ -70,14 +70,15 @@ def _preparar_compra_prioridades(df, cad, rg=None):
     # da carga unificada STSUP25, nunca no quadro analítico.
     preco_por_op={}
     preco_por_produto={}
-    if isinstance(rg,pd.DataFrame) and {"Código","Valor mínimo encontrado"}.issubset(rg.columns):
-        colunas=["Código","Valor mínimo encontrado"]
+    referencia_disponivel=isinstance(rg,pd.DataFrame) and {"Código","Valor referência"}.issubset(rg.columns)
+    if referencia_disponivel:
+        colunas=["Código","Valor referência"]
         if "Projeto" in rg.columns:
             colunas.append("Projeto")
         cotacoes=rg[colunas].copy()
         cotacoes["_codigo"]=cotacoes["Código"].map(_compra_codigo)
         cotacoes["_vunit"]=pd.to_numeric(
-            cotacoes["Valor mínimo encontrado"],errors="coerce"
+            cotacoes["Valor referência"],errors="coerce"
         ).fillna(0).clip(lower=0)
         # Mínimo dos positivos; manter grupos sem preço com 0, inclusive por OP.
         cotacoes["_vunit"]=cotacoes["_vunit"].where(cotacoes["_vunit"].gt(0))
@@ -109,6 +110,7 @@ def _preparar_compra_prioridades(df, cad, rg=None):
             # TC/TP sem OP ou relatório legado sem coluna Projeto.
             valor=preco_por_produto.get(codigo,0.0)
         out.at[idx,"vunit"]=float(valor)
+        out.at[idx,"origem_vunit"]="Valor referência" if referencia_disponivel else ""
     return out
 
 def _compra_agrupar_protheus(df):
@@ -358,14 +360,14 @@ def _historico_preanalise(snapshot_atual=None):
 def _compra_resumo_revisao(base):
     # A mesma data da Compra MRP: somente a data mais próxima no resumo.
     # O detalhamento continua exibindo a data individual de cada linha.
-    colunas=["produto","Qtd","Linhas","Prioridade","Valor mínimo encontrado","Data de necessidade"]
+    colunas=["produto","Qtd","Linhas","Prioridade","Valor referência","Data de necessidade"]
     if base.empty:
         return pd.DataFrame(columns=colunas)
     datas=pd.to_datetime(base["data"],format="%d/%m/%Y",errors="coerce")
     resumo=base.assign(_data_revisao=datas).groupby("produto",sort=True,as_index=False).agg(
         Qtd=("qnt","sum"),Linhas=("qnt","size"),
         Prioridade=("prioridade",lambda s: "2" if (s=="2").any() else ("1" if (s=="1").any() else "")),
-        **{"Valor mínimo encontrado":("vunit",_compra_menor_preco),
+        **{"Valor referência":("vunit",_compra_menor_preco),
            "Data de necessidade":("_data_revisao","min")},
     )
     resumo["Data de necessidade"]=resumo["Data de necessidade"].dt.strftime("%d/%m/%Y").fillna("")
@@ -384,6 +386,11 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
         return
     base=normalizar_compra_mrp(df)
     base=base[base["produto"].ne("")].copy()
+    if not base.empty and not base["origem_vunit"].eq("Valor referência").all():
+        st.error("A compra ainda não foi recalculada com Valor referência (coluna W). Atualize o Relatório Geral e recalcule o MRP antes de gerar a compra.")
+        _compra_botao_finalizar(prefixo)
+        return
+
     # CONSULTA: recebe MRP Geral da MESMA fotografia; antes recebia cad=None
     # e apagava todas as descrições, mesmo com a base histórica íntegra.
     # ADMIN: recebe o CADASTROS processado e íntegro no mesmo cálculo.
@@ -400,7 +407,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
             "o relatório de pré-análise por OP continua disponível para revisão."
         )
     por_produto["Incluir na compra"]=por_produto["produto"].map(lambda c:not bool(exclusoes.get(c,{}).get("excluido",False)))
-    por_produto=por_produto[["Incluir na compra","produto","Descrição","Qtd","Data de necessidade","Valor mínimo encontrado","Linhas","Prioridade"]]
+    por_produto=por_produto[["Incluir na compra","produto","Descrição","Qtd","Data de necessidade","Valor referência","Linhas","Prioridade"]]
     excluidos={c for c,v in exclusoes.items() if bool(v.get("excluido"))}
     aptos=base[~base["produto"].isin(excluidos)].copy()
     n_excluidos=len(set(base["produto"])&excluidos)
@@ -414,7 +421,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
         _sem_preco=int(aptos.loc[_precos_aptos.le(0),"produto"].nunique())
         if _sem_preco:
             st.info(
-                f"{_sem_preco} produto(s) sem valor mínimo positivo no Relatório "
+                f"{_sem_preco} produto(s) sem valor de referência positivo no Relatório "
                 "Geral Tratado. A análise exibirá 0 e a coluna I (vunit) "
                 "do Protheus receberá o valor numérico 0."
             )
@@ -423,7 +430,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
         if st.session_state.get("auth_role")=="ADMIN":
             editado=st.data_editor(
                 por_produto,hide_index=True,use_container_width=True,num_rows="fixed",
-                disabled=["produto","Descrição","Qtd","Data de necessidade","Valor mínimo encontrado","Linhas","Prioridade"],
+                disabled=["produto","Descrição","Qtd","Data de necessidade","Valor referência","Linhas","Prioridade"],
                 column_config={
                     "Incluir na compra":st.column_config.CheckboxColumn("Incluir",help="Desmarque para colocar o material na lista de exclusões."),
                     "produto":st.column_config.TextColumn("Material"),
@@ -431,8 +438,8 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
                     "Data de necessidade":st.column_config.TextColumn(
                         "Data de necessidade",help="Primeira data de necessidade entre as linhas deste material."
                     ),
-                    "Valor mínimo encontrado":st.column_config.NumberColumn(
-                        "Valor mínimo encontrado",format="%.2f"
+                    "Valor referência":st.column_config.NumberColumn(
+                        "Valor referência",format="%.2f"
                     ),
                 },
                 key=f"{prefixo}_revisao_editor",
@@ -483,7 +490,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
     mostrar_tecnicos=st.toggle("Mostrar campos técnicos",key=f"{prefixo}_compra_campos_tecnicos")
     _nomes_compra={
         "produto":"Material", "qnt":"Quantidade", "data":"Data de necessidade", "op":"OP",
-        "prioridade":"Prioridade", "vunit":"Valor mínimo", "psy":"PSY",
+        "prioridade":"Prioridade", "vunit":"Valor referência", "psy":"PSY",
         "cc":"Centro de custo", "obs":"Observação", "prj":"PRJ",
     }
     _colunas_compra=["produto","qnt","data","op","prioridade","vunit"]
@@ -492,7 +499,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
     st.dataframe(
         aptos[_colunas_compra].rename(columns=_nomes_compra),
         hide_index=True,use_container_width=True,
-        column_config={"Valor mínimo":st.column_config.NumberColumn(format="%.2f")},
+        column_config={"Valor referência":st.column_config.NumberColumn(format="%.2f")},
     )
     # Relatório PREVIO por OP: exportacao de consulta permitida antes da
     # aprovacao, sem liberar, registrar ou alterar o Excel STSUP25/Protheus.
@@ -511,7 +518,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
             import mrp_compra_preanalise as _preanalise
             # Streamlit pode manter módulos importados de um rerun anterior.
             if (
-                getattr(_preanalise,"PREANALISE_VERSAO",None)!="2026-11-26-v9"
+                getattr(_preanalise,"PREANALISE_VERSAO",None)!="2026-12-23-v10-referencia"
                 or getattr(_preanalise,"PREANALISE_LAYOUT_VERSAO",None)!=EXCEL_LAYOUT_VERSION
             ):
                 importlib.invalidate_caches()
@@ -548,7 +555,7 @@ def render_validacao_compra_mrp(df, prefixo="admin", cad=None, solicitacoes=None
                 try:
                     with st.spinner("Preparando relatório por OP..."):
                         if (
-                            getattr(_preanalise,"PREANALISE_VERSAO",None)!="2026-11-26-v9"
+                            getattr(_preanalise,"PREANALISE_VERSAO",None)!="2026-12-23-v10-referencia"
                             or getattr(_preanalise,"PREANALISE_LAYOUT_VERSAO",None)!=EXCEL_LAYOUT_VERSION
                         ):
                             raise RuntimeError("Versão antiga da pré-análise. Reinicie o aplicativo antes de baixar.")

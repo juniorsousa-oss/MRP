@@ -32,12 +32,17 @@ class PrecoCargaInicialTests(unittest.TestCase):
         tratado = pd.DataFrame({
             "Código":[158]*7,
             "Projeto":["A","A","A","B","B","D","D"],
-            "Valor mínimo encontrado":[70,50,0,"não informado",-1,20,0],
+            "Valor referência":[70,50,0,"não informado",-1,20,0],
+            "Valor mínimo encontrado":[1,1,1,1,1,1,1],
         })
         calcula = env["_preparar_compra_prioridades"]
         resultado = calcula(entrada, cad, tratado)
         self.assertEqual(resultado["vunit"].tolist(), [50,0,0,20])
+        self.assertEqual(resultado["origem_vunit"].tolist(), ["Valor referência"]*4)
         self.assertEqual(resultado["qnt"].tolist(), [2]*4)
         self.assertEqual(resultado["prioridade"].tolist(), ["1"]*4)
         legado = calcula(entrada, cad, tratado.drop(columns="Projeto"))
         self.assertEqual(legado["vunit"].tolist(), [20]*4)
+        sem_w = calcula(entrada, cad, tratado.drop(columns="Valor referência"))
+        self.assertEqual(sem_w["vunit"].tolist(), [0]*4)
+        self.assertEqual(sem_w["origem_vunit"].tolist(), [""]*4)

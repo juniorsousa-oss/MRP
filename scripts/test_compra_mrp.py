@@ -55,10 +55,10 @@ assert result["produto"].tolist() == ["00140027", "00041212", "00800081"]
 # Valor mínimo da coluna X: sempre informado, inclusive zero.
 # O mesmo código em OPs distintas usa o menor positivo SOMENTE na carga consolidada.
 tabela_precos=pd.DataFrame([
-    {"Código":140027,"Valor mínimo encontrado":20.35},
-    {"Código":140027,"Valor mínimo encontrado":18.90},
-    {"Código":41212,"Valor mínimo encontrado":0},
-    {"Código":800081,"Valor mínimo encontrado":11.2345},
+    {"Código":140027,"Valor referência":20.35},
+    {"Código":140027,"Valor referência":18.90},
+    {"Código":41212,"Valor referência":0},
+    {"Código":800081,"Valor referência":11.2345},
 ])
 com_precos=calcular(base,cad,tabela_precos)
 assert "vunit" in com_precos.columns
@@ -93,11 +93,11 @@ por_op=pd.DataFrame([
     {"produto":"00084444","qnt":4,"data":"27/11/2026","cc":"600307","op":"26001101004","prioridade":"1"},
 ])
 orcm=pd.DataFrame([
-    {"Projeto":"26001101001","Código":"00094444","Valor mínimo encontrado":0},
-    {"Projeto":"26001101002","Código":"00094444","Valor mínimo encontrado":39.90},
-    {"Projeto":"26001101002","Código":"00094444","Valor mínimo encontrado":31.25},
-    {"Projeto":"26001101003","Código":"00094444","Valor mínimo encontrado":27.50},
-    {"Projeto":"26001101004","Código":"00084444","Valor mínimo encontrado":0},
+    {"Projeto":"26001101001","Código":"00094444","Valor referência":0},
+    {"Projeto":"26001101002","Código":"00094444","Valor referência":39.90},
+    {"Projeto":"26001101002","Código":"00094444","Valor referência":31.25},
+    {"Projeto":"26001101003","Código":"00094444","Valor referência":27.50},
+    {"Projeto":"26001101004","Código":"00084444","Valor referência":0},
 ])
 cad_orcm=pd.DataFrame([{"Código":"00094444","Lead Time (dias)":0},
                        {"Código":"00084444","Lead Time (dias)":0}])
@@ -328,6 +328,6 @@ assert resumo_revisao["Data de necessidade"].to_dict()=={
 }
 assert resumo_revisao["Qtd"].tolist()==[3,4,1]
 assert resumo_revisao["Prioridade"].tolist()==["2","2",""]
-assert resumo_revisao["Valor mínimo encontrado"].tolist()==[20.50,5,0]
+assert resumo_revisao["Valor referência"].tolist()==[20.50,5,0]
 pd.testing.assert_frame_equal(revisao_tctp,backup_revisao)
 assert "Data de necessidade" in namespace["_compra_resumo_revisao"](revisao_tctp.iloc[0:0])

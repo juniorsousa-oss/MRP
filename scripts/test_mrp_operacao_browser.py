@@ -76,7 +76,7 @@ UI_CONFIG={{"title_demanda_geral":"DEMANDA GERAL","title_demanda_projeto":"DEMAN
 macro=pd.DataFrame({{"Código":[42,43],"Descrição":["Cabo para teste","Motor para teste"],"Tipo":["MP","PI"],
     "Saldo em Estoque":[1.01,4],"Demanda":[4.3,2],"P.C.":[5.4,0],"S.C.":[6.1,0],"Produzindo":[7.2,0],
     "DIV":[-3.25,2],"Status":["CRIAR S.C.","OK"],"Semana de Atendimento":["NN","202648"], "Período de Atendimento":["",""]}})
-compras_mrp=pd.DataFrame([{{"produto":42,"qnt":3,"data":"25/11/2026","cc":"600307","op":"26001101001","prioridade":"1","vunit":1.5}}])
+compras_mrp=pd.DataFrame([{{"produto":42,"qnt":3,"data":"25/11/2026","cc":"600307","op":"26001101001","prioridade":"1","vunit":1.5,"origem_vunit":"Valor referência"}}])
 cad=macro
 rg=macro
 def periodo_semana(n): return str(n)

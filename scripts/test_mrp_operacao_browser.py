@@ -24,7 +24,7 @@ hi = src.index("\nif tab1.open:\n    export_macro=",lo)
 limits = (src.index('if _mrp_page in {"MRP ATUAL","DEMANDA POR PROJETO"}:\n    _status_dashboard='), src.index("# Protege a última fotografia"))
 methods = {"_setta_dataframe","_setta_table_height","_mrp_codigo_mask","_mrp_manter_filtros_de_abas",
            "_mrp_dashboard_navigate","_compra_abrir","normalizar_compra_mrp","formatar_data_br",
-           "render_validacao_compra_mrp","_compra_menor_preco","_compra_codigo","_compra_botao_finalizar"}
+           "render_validacao_compra_mrp","_compra_menor_preco","_compra_codigo","_compra_botao_finalizar","_compra_resumo_revisao"}
 helpers = "\n".join(ast.unparse(n) for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in methods)
 APP = f"""
 import pandas as pd

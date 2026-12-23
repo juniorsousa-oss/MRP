@@ -24,7 +24,7 @@ hi = src.index("\nif tab1.open:\n    export_macro=",lo)
 limits = (src.index('if _mrp_page in {"MRP ATUAL","DEMANDA POR PROJETO"}:\n    _status_dashboard='), src.index("# Protege a última fotografia"))
 methods = {"_setta_dataframe","_setta_table_height","_mrp_codigo_mask","_mrp_manter_filtros_de_abas",
            "_mrp_dashboard_navigate","_compra_abrir","normalizar_compra_mrp","formatar_data_br",
-           "render_validacao_compra_mrp","_compra_menor_preco","_compra_codigo","_compra_botao_finalizar"}
+           "render_validacao_compra_mrp","_compra_menor_preco","_compra_codigo","_compra_botao_finalizar","_compra_resumo_revisao"}
 helpers = "\n".join(ast.unparse(n) for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in methods)
 APP = f"""
 import pandas as pd
@@ -76,7 +76,7 @@ UI_CONFIG={{"title_demanda_geral":"DEMANDA GERAL","title_demanda_projeto":"DEMAN
 macro=pd.DataFrame({{"Código":[42,43],"Descrição":["Cabo para teste","Motor para teste"],"Tipo":["MP","PI"],
     "Saldo em Estoque":[1.01,4],"Demanda":[4.3,2],"P.C.":[5.4,0],"S.C.":[6.1,0],"Produzindo":[7.2,0],
     "DIV":[-3.25,2],"Status":["CRIAR S.C.","OK"],"Semana de Atendimento":["NN","202648"], "Período de Atendimento":["",""]}})
-compras_mrp=pd.DataFrame([{{"produto":42,"qnt":3,"data":"25/11/2026","cc":"600307","op":"26001101001","prioridade":"1","vunit":1.5}}])
+compras_mrp=pd.DataFrame([{{"produto":42,"qnt":3,"data":"25/11/2026","cc":"600307","op":"26001101001","prioridade":"1","vunit":1.5,"origem_vunit":"Valor referência"}}])
 cad=macro
 rg=macro
 def periodo_semana(n): return str(n)

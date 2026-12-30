@@ -28,11 +28,13 @@ create table public.mrp_avulsas_conferencias_finais(
 grant select,update,insert on all tables in schema public to service_role;
 \i supabase/migrations/20261211144500_mrp_avulsas_entrega_parcial.sql
 \i supabase/migrations/20261211145200_mrp_avulsas_retirar_item_separado.sql
+\i supabase/migrations/20261230181500_mrp_garantia_resultado_independente.sql
 create trigger av_iniciar_garantia after update of estado on public.mrp_avulsas_pedidos
  for each row execute function public.mrp_avulsa_iniciar_garantia_entregue();
 insert into public.user_roles values ('00000000-0000-0000-0000-000000000001','OPERADOR'),
  ('00000000-0000-0000-0000-000000000002','ADMIN'),
- ('00000000-0000-0000-0000-000000000003','CONSULTA');
+ ('00000000-0000-0000-0000-000000000003','CONSULTA'),
+ ('00000000-0000-0000-0000-000000000004','CONSULTA');
 insert into public.mrp_avulsas_pedidos(id,estado,finalidade,psys,criado_por) values
  ('00000000-0000-0000-0000-000000000011','PENDENTE','GARANTIA','OP 0000','00000000-0000-0000-0000-000000000003'),
  ('00000000-0000-0000-0000-000000000022','PENDENTE','TRANSFERENCIA',null,'00000000-0000-0000-0000-000000000003');
@@ -89,6 +91,22 @@ begin
  assert (select valor_unitario_ref=4 and destino_garantia='AGUARDANDO_RETORNO' from public.mrp_solicitacoes_avulsas where id=1);
  assert (select valor_unitario_ref is null and destino_garantia is null from public.mrp_solicitacoes_avulsas where id=2);
  assert (select count(*) from public.mrp_avulsas_email_eventos where pedido_id=p)=2;
+ -- SA entregue, sem confirmação administrativa, solicitante registra a condição física.
+ assert not has_function_privilege('anon','public.mrp_avulsa_garantia_resultado_seguro(bigint,uuid,text)','EXECUTE');
+ assert not has_function_privilege('authenticated','public.mrp_avulsa_garantia_resultado_seguro(bigint,uuid,text)','EXECUTE');
+ begin perform public.mrp_avulsa_garantia_resultado_seguro(1,'00000000-0000-0000-0000-000000000004','UTILIZADO');
+   raise exception 'falhou: consulta de terceiro';
+ exception when others then assert sqlerrm='ITEM_GARANTIA_NAO_DISPONIVEL',sqlerrm; end;
+ r:=public.mrp_avulsa_garantia_resultado_seguro(1,c,'UTILIZADO');
+ assert r->>'alterado'='true';
+ assert (select destino_garantia='UTILIZADO' and destino_garantia_por=c from public.mrp_solicitacoes_avulsas where id=1);
+ assert not exists(select 1 from public.mrp_avulsas_garantia_regularizacoes where pedido_id=p);
+ assert not exists(select 1 from public.mrp_avulsas_conferencias_finais where pedido_id=p);
+ begin perform public.mrp_avulsa_garantia_movimento_final_seguro(1,a,'');
+   raise exception 'falhou: baixa confirmada sem ASTEC';
+ exception when others then assert sqlerrm='ENCAMINHAMENTO_ASTEC_NAO_REGISTRADO',sqlerrm; end;
+ perform public.mrp_avulsa_garantia_resultado_seguro(1,c,'DEVOLVIDO');
+ assert (select destino_garantia='DEVOLVIDO' from public.mrp_solicitacoes_avulsas where id=1);
  r:=public.mrp_avulsa_garantia_ast_ec_seguro(p,a,'');
  assert r->>'itens'='1';
  begin perform public.mrp_avulsa_garantia_resultado_seguro(2,c,'UTILIZADO');
@@ -97,6 +115,9 @@ begin
  perform public.mrp_avulsa_garantia_resultado_seguro(1,c,'UTILIZADO');
  r:=public.mrp_avulsa_garantia_movimento_final_seguro(1,a,'');
  assert (r->>'conferencia_final_concluida')::boolean;
+ begin perform public.mrp_avulsa_garantia_resultado_seguro(1,c,'DEVOLVIDO');
+   raise exception 'falhou: resultado alterado após baixa';
+ exception when others then assert sqlerrm='RESULTADO_BLOQUEADO_APOS_MOVIMENTACAO_FINAL',sqlerrm; end;
  assert (select count(*) from public.mrp_avulsas_garantia_regularizacoes where pedido_id=p)=1;
 end;
 $test$;

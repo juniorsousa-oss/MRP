@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'mrp_compra_preanalise.py'
+      - 'mrp_tratativa_produto_patch.py'
+      - 'tests/test_mrp_residuos_interface.py'
       - 'mrp_interface_visual.py'
       - 'mrp_cabecalho_compacto_patch.py'
       - 'tests/test_mrp_interface_visual.py'
@@ -38,6 +40,8 @@ jobs:
         run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_mrp_exportacao_sob_demanda.py' -v
       - name: Validar preços na carga inicial
         run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_mrp_preco_carga_inicial.py' -v
+      - name: Validar classificações de resíduo individuais e em lote
+        run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_mrp_residuos_interface.py' -v
       - name: Validar abas sob demanda e persistência dos filtros
         run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_mrp_abas_sob_demanda.py' -v
       - name: Validar hierarquia visual e ações da compra

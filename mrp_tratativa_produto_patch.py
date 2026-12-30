@@ -169,13 +169,110 @@ def _salvar_tratativas_produto_db(df):
         )
     return len(base)
 
+def _validar_quantidade_residuo_produto(projeto,produto,quantidade,pendencias=None):
+    from decimal import Decimal, InvalidOperation
+    projeto,produto=_projeto_key(projeto),_produto_key(produto)
+    if not projeto or not produto:
+        raise ValueError("Informe o projeto e o código do material.")
+    try:
+        valor=Decimal(str(quantidade).strip().replace(",","."))
+    except InvalidOperation as exc:
+        raise ValueError("Informe uma quantidade válida. Exemplo: 2,5.") from exc
+    if not valor.is_finite() or valor<=0:
+        raise ValueError("Informe uma quantidade maior que zero.")
+    if pendencias is None:
+        candidatos=rg_mrp[
+            rg_mrp["Projeto"].map(_projeto_key).eq(projeto)
+            & rg_mrp["Código"].map(_produto_key).eq(produto)
+            & ~rg_mrp["Condição"].map(_texto_normalizado).isin({"CANCELADO","SUSPENSO"})
+        ]
+        total=pd.to_numeric(candidatos["Pendência"],errors="coerce").clip(lower=0).sum()
+    else:
+        total=pendencias.get((projeto,produto),0)
+    if valor>Decimal(str(total)):
+        raise ValueError(f"A quantidade não pode exceder a pendência atual ({total:g}).")
+    return projeto,produto,valor
+
+def _invalidar_cache_residuo_produto():
+    _mrp_read_cache_this_run.pop("produtos",None)
+    try:
+        _mrp_original_load_products.clear()
+    except AttributeError:
+        pass
+    st.session_state.pop("_mrp_compute_cache",None)
+    st.session_state.pop("_mrp_fast_next_check",None)
+
+def _ler_residuos_produto_lote(texto):
+    linhas=[]
+    for numero,linha in enumerate(str(texto or "").splitlines(),1):
+        if not linha.strip():
+            continue
+        campos=re.split(r"\s*;\s*" if ";" in linha else r"\t+" if "\t" in linha else r"\s+",linha.strip(),maxsplit=2)
+        if len(campos)==3 and not linhas and _texto_normalizado(campos[0]) in {"PROJETO","OP"} and _texto_normalizado(campos[1]) in {"PRODUTO","CODIGO","CODIGO DO MATERIAL","MATERIAL"} and _texto_normalizado(campos[2]).startswith(("QUANTIDADE","QTD")):
+            continue
+        if len(campos)!=3:
+            raise ValueError(f"Linha {numero}: informe Projeto, Produto e Quantidade, separados por tabulação, ponto e vírgula ou espaço.")
+        linhas.append((numero,*(c.strip() for c in campos)))
+    if not linhas:
+        raise ValueError("Cole pelo menos uma linha com Projeto, Produto e Quantidade.")
+    if len(linhas)>500:
+        raise ValueError("Use até 500 linhas por lançamento de classificações.")
+    return linhas
+
+def _salvar_classificacoes_residuo_lote(texto):
+    if st.session_state.get("auth_role")!="ADMIN":
+        raise PermissionError("Somente ADMIN pode alterar classificações.")
+    usuario=str(st.session_state.get("auth_nome") or st.session_state.get("auth_email") or "")
+    agora=pd.Timestamp.utcnow().isoformat()
+    payload=[]
+    chaves=set()
+    erros=[]
+    linhas=_ler_residuos_produto_lote(texto)
+    # Agrupa a demanda uma vez em vez de percorrer toda a base por linha.
+    ativos=rg_mrp[~rg_mrp["Condição"].map(_texto_normalizado).isin({"CANCELADO","SUSPENSO"})]
+    pendencias=pd.to_numeric(ativos["Pendência"],errors="coerce").clip(lower=0).groupby(
+        [ativos["Projeto"].map(_projeto_key),ativos["Código"].map(_produto_key)]
+    ).sum().to_dict()
+    for numero,projeto,produto,quantidade in linhas:
+        try:
+            projeto,produto,valor=_validar_quantidade_residuo_produto(projeto,produto,quantidade,pendencias)
+            chave=(projeto,produto)
+            if chave in chaves:
+                raise ValueError("Projeto e material repetidos no lote.")
+            chaves.add(chave)
+            payload.append({"projeto":projeto,"produto":produto,"residuo_quantidade":str(valor),"updated_at":agora,"updated_by":usuario})
+        except ValueError as erro:
+            erros.append(f"Linha {numero} ({projeto} · {produto}): {erro}")
+    if erros:
+        raise ValueError("Nenhuma classificação gravada. Corrija:\n"+"\n".join(erros))
+    # Uma solicitação PostgREST = uma transação. 'obs' não é coluna da
+    # operação: INSERT usa o DEFAULT vazio do banco; UPDATE não altera OBS,
+    # inclusive se outra sessão a atualizar imediatamente antes do lote.
+    resposta=_tratativas_produto_request(
+        "POST",
+        params={"on_conflict":"projeto,produto","columns":"projeto,produto,residuo_quantidade,updated_at,updated_by"},
+        payload=payload,
+        prefer="resolution=merge-duplicates,missing=default,return=representation",
+    )
+    _invalidar_cache_residuo_produto()
+    if not isinstance(resposta,list) or len(resposta)!=len(payload):
+        raise RuntimeError("O retorno não confirmou todas as classificações. Confira os registros salvos antes de reenviar.")
+    from decimal import Decimal
+    esperadas={(r["projeto"],r["produto"]):Decimal(r["residuo_quantidade"]) for r in payload}
+    try:
+        recebidas={(_projeto_key(r.get("projeto")),_produto_key(r.get("produto"))):Decimal(str(r.get("residuo_quantidade"))) for r in resposta}
+    except (ArithmeticError,AttributeError,TypeError,ValueError) as erro:
+        raise RuntimeError("O retorno não confirmou as quantidades. Confira os registros salvos antes de reenviar.") from erro
+    if recebidas!=esperadas:
+        raise RuntimeError("O retorno diverge das classificações solicitadas. Confira os registros salvos antes de reenviar.")
+    return len(payload)
+
 def _salvar_classificacao_residuo_produto(projeto,produto,quantidade):
     if st.session_state.get("auth_role")!="ADMIN":
         raise PermissionError("Somente ADMIN pode alterar classificações.")
     projeto,produto=_projeto_key(projeto),_produto_key(produto)
     if not projeto or not produto:
         raise ValueError("Informe o projeto e o código do material.")
-    from decimal import Decimal, InvalidOperation
     usuario=str(st.session_state.get("auth_nome") or st.session_state.get("auth_email") or "")
     agora=pd.Timestamp.utcnow().isoformat()
     payload={"updated_at":agora,"updated_by":usuario}
@@ -185,20 +282,7 @@ def _salvar_classificacao_residuo_produto(projeto,produto,quantidade):
             payload={**payload,"residuo_quantidade":None},prefer="return=representation",
         )
     else:
-        try:
-            valor=Decimal(str(quantidade).strip().replace(",","."))
-        except InvalidOperation as exc:
-            raise ValueError("Informe uma quantidade válida. Exemplo: 2,5.") from exc
-        if not valor.is_finite() or valor<=0:
-            raise ValueError("Informe uma quantidade maior que zero.")
-        candidatos=rg_mrp[
-            rg_mrp["Projeto"].map(_projeto_key).eq(projeto)
-            & rg_mrp["Código"].map(_produto_key).eq(produto)
-            & ~rg_mrp["Condição"].map(_texto_normalizado).isin({"CANCELADO","SUSPENSO"})
-        ]
-        total=pd.to_numeric(candidatos["Pendência"],errors="coerce").clip(lower=0).sum()
-        if valor>Decimal(str(total)):
-            raise ValueError(f"A quantidade não pode exceder a pendência atual ({total:g}).")
+        projeto,produto,valor=_validar_quantidade_residuo_produto(projeto,produto,quantidade)
         filtros={"projeto":f"eq.{projeto}","produto":f"eq.{produto}"}
         campos={**payload,"residuo_quantidade":str(valor)}
         # PATCH altera só a quantidade de uma linha existente. Se for a
@@ -214,19 +298,17 @@ def _salvar_classificacao_residuo_produto(projeto,produto,quantidade):
                 resposta=_tratativas_produto_request("PATCH",params=filtros,payload=campos,prefer="return=representation")
     if not isinstance(resposta,list) or len(resposta)!=1:
         raise RuntimeError("A alteração não foi confirmada no banco.")
-    _mrp_read_cache_this_run.pop("produtos",None)
-    try:
-        _mrp_original_load_products.clear()
-    except AttributeError:
-        pass
-    st.session_state.pop("_mrp_compute_cache",None)
-    st.session_state.pop("_mrp_fast_next_check",None)
+    _invalidar_cache_residuo_produto()
 
 def _render_classificacao_residuo_produto(salvas):
     if st.session_state.get("auth_role")!="ADMIN":
         return
-    with st.expander("CLASSIFICAÇÃO DE RESÍDUO POR QUANTIDADE",expanded=False):
-        with st.form("form_residuo_quantidade",border=False):
+    # Mantém o painel aberto no rerun de salvamento e não obriga o usuário
+    # a esperar/reabrir a aba a cada item. O lote atualiza o MRP uma única vez.
+    with st.expander("CLASSIFICAÇÃO DE RESÍDUO POR QUANTIDADE",expanded=True):
+        st.caption("Informe uma classificação individual ou cole várias linhas de uma vez. A quantidade informada substitui a classificação anterior do mesmo projeto/material; não soma.")
+        versao=st.session_state.get("_residuo_produto_form_versao",0)
+        with st.form(f"form_residuo_quantidade_{versao}",border=False):
             c1,c2,c3=st.columns(3)
             projeto=c1.text_input("Projeto")
             produto=c2.text_input("Código do material")
@@ -238,7 +320,27 @@ def _render_classificacao_residuo_produto(salvas):
             except Exception as erro:
                 st.error(str(erro))
             else:
+                st.session_state["_residuo_produto_form_versao"]=versao+1
+                st.session_state["_mrp_sidebar_page"]="TRATATIVA DE PROJETOS"
                 st.session_state["_residuo_produto_resultado"]="Classificação salva. O saldo restante continua no MRP."
+                st.rerun()
+        with st.form(f"form_residuo_quantidade_lote_{versao}",border=False):
+            lote=st.text_area(
+                "Classificações em lote (Projeto | Produto | Quantidade)",
+                placeholder="26000001001\t00000001\t3",
+                help="Cole três colunas do Excel, uma linha por material. Também aceita ponto e vírgula ou espaços; quantidade decimal como 2,5.",
+                height=145,
+            )
+            salvar_lote=st.form_submit_button("SALVAR CLASSIFICAÇÕES EM LOTE",type="primary")
+        if salvar_lote:
+            try:
+                total=_salvar_classificacoes_residuo_lote(lote)
+            except Exception as erro:
+                st.error(str(erro))
+            else:
+                st.session_state["_residuo_produto_form_versao"]=versao+1
+                st.session_state["_mrp_sidebar_page"]="TRATATIVA DE PROJETOS"
+                st.session_state["_residuo_produto_resultado"]=f"{total} classificação(ões) salva(s) em lote. O saldo restante continua no MRP."
                 st.rerun()
         ativas=salvas[salvas["Quantidade Resíduo"].notna()]
         if not ativas.empty:
@@ -256,6 +358,7 @@ def _render_classificacao_residuo_produto(salvas):
                 except Exception as erro:
                     st.error(str(erro))
                 else:
+                    st.session_state["_mrp_sidebar_page"]="TRATATIVA DE PROJETOS"
                     st.session_state["_residuo_produto_resultado"]="Classificação removida. A demanda volta ao cálculo do MRP."
                     st.rerun()
 

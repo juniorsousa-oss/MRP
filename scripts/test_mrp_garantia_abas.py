@@ -1,4 +1,4 @@
-"""Regressão de subtabs Garantias dentro de Entregues (por item, sem duplicação)."""
+"""Regressão de subtabs Garantias dentro de Entregues, uma subaba por S.A."""
 import ast,runpy
 from pathlib import Path
 
@@ -14,6 +14,7 @@ assert "_mostrar_pedidos" in parts
 garantia={"id":"garantia-1","numero":4,"finalidade":"GARANTIA","estado":"ENTREGUE"}
 garantia_pendente={"id":"garantia-2","numero":5,"finalidade":"GARANTIA","estado":"ENTREGUE"}
 acerto={"id":"acerto-1","numero":6,"finalidade":"ACERTO_GERENCIAL","estado":"ENTREGUE"}
+garantia_confirmada={"id":"garantia-3","numero":7,"finalidade":"GARANTIA","estado":"ENTREGUE"}
 filhos={
  "garantia-1":[
    {"id":100,"codigo":"00000001","destino_garantia":"AGUARDANDO_RETORNO"},
@@ -24,20 +25,22 @@ filhos={
    {"id":103,"codigo":"00000004","destino_garantia":None},
  ],
  "acerto-1":[{"id":104,"codigo":"00000005","destino_garantia":None}],
+ "garantia-3":[{"id":105,"codigo":"00000006","destino_garantia":"UTILIZADO"}],
 }
 ns={"_itens_pedido":lambda p:filhos[p["id"]]}
 m=ast.Module(body=[parts["_agrupar_garantias_entregues"]],type_ignores=[])
 exec(compile(ast.fix_missing_locations(m),"<garantias>","exec"),ns)
-split=ns["_agrupar_garantias_entregues"]([garantia,garantia_pendente,acerto])
-assert [p["numero"] for p in split["garantias"]]==[4,5]
+split=ns["_agrupar_garantias_entregues"]([garantia,garantia_pendente,acerto,garantia_confirmada])
+assert [p["numero"] for p in split["garantias"]]==[4,5,7]
 assert [p["numero"] for p in split["aguardando"]]==[4,5]
-assert [p["numero"] for p in split["confirmadas"]]==[4]
+assert [p["numero"] for p in split["confirmadas"]]==[7]
+assert not {p["id"] for p in split["aguardando"]}&{p["id"] for p in split["confirmadas"]}
 assert [p["numero"] for p in split["demais"]]==[6]
 assert split["itens_aguardando"]==2
-assert split["itens_confirmados"]==2
-assert split["itens_utilizados"]==1
+assert split["itens_confirmados"]==3
+assert split["itens_utilizados"]==2
 assert split["itens_devolvidos"]==1
-assert split["itens_aguardando"]+split["itens_confirmados"]==4
+assert split["itens_aguardando"]+split["itens_confirmados"]==5
 vazia=ns["_agrupar_garantias_entregues"]([])
 assert vazia["itens_aguardando"]==0 and vazia["itens_confirmados"]==0
 assert not vazia["garantias"] and not vazia["demais"]
@@ -58,8 +61,8 @@ assert '"DEMAIS ENTREGAS ("' in exibir
 assert '"Nenhum material de garantia aguardando confirmação."' in exibir
 assert '"Nenhum material de garantia confirmado."' in exibir
 assert '_exibir_entregas()' in src
-assert 'with tab_entregues:_exibir_entregas()' in src
-assert 'with tabs[3]:\n            _exibir_entregas()' in src
+assert 'st.toggle("Abrir histórico de garantias e demais entregas"' in src
+assert 'key="mrp_sa_garantias_"+perfil):\n                _exibir_entregas()' in src
 for key in (
     'key="garantia_item_"+str(p["id"])+"_"+grupo',
     'key="garantia_status_"+str(p["id"])+"_"+str(_id_escolhido)+"_"+grupo',

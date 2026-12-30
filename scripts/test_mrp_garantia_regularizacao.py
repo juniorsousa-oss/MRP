@@ -32,7 +32,7 @@ for item in (
  "garantia_movimento_final_confirmar",
  "movimento_final_confirmado_em",
  'continue',
- "disabled=(not _astec_liberada or _movimentacao_final)",
+ "disabled=(_movimentacao_final or _garantia_encerrada)",
  "if perfil==\"ADMIN\" and _mrp_av_admin_area==\"CONFERÊNCIA FINAL\"",
 ):
  assert item in src,item
@@ -58,4 +58,13 @@ for item in (
  "to service_role",
 ):
  assert item in migration,item
+nova=(root/"supabase/migrations/20261230181500_mrp_garantia_resultado_independente.sql").read_text()
+assert "AGUARDANDO_ENDERECAMENTO_ASTEC" not in nova
+for fragment in ("criado_por is distinct from p_actor","upper(role)='CONSULTA'",
+                 "i.status='ATENDIDA'","v_registro.entregue_em is null",
+                 "RESULTADO_BLOQUEADO_APOS_MOVIMENTACAO_FINAL",
+                 "CONFERENCIA_FINAL_JA_CONCLUIDA","for update of p",
+                 "to service_role"):
+    assert fragment in nova,fragment
+assert "insert into public.mrp_avulsas_garantia_regularizacoes" not in nova
 print("MRP_GARANTIA_ASTEC_BAIXA_RETORNO_ADMIN_OK")

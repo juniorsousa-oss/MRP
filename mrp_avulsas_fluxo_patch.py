@@ -364,7 +364,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                                 st.rerun()
                             except Exception as exc:
                                 st.error("Não foi possível confirmar a entrega: "+str(exc))
-                _entregues_garantia=[i for i in filhos if i.get("status")!="RECUSADA"]
+                _entregues_garantia=[i for i in filhos if i.get("status")=="ATENDIDA"]
                 if perfil=="CONSULTA" and p.get("estado")=="ENTREGUE" and p.get("finalidade")=="GARANTIA" and _entregues_garantia:
                     st.markdown("**CONDIÇÃO DOS MATERIAIS DE GARANTIA**")
                     st.caption("Cada material inicia como AGUARDANDO RETORNO. "
@@ -380,18 +380,25 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                          if int(g.get("item_id") or 0)==_id_escolhido),
                         {},
                     )
-                    # Documento deixou de ser obrigatorio; a confirmacao e comprovada
-                    # por data/hora persistida e auditada, como no painel ADMIN e RPC.
+                    # O retorno físico da ASTEC é independente da regularização
+                    # administrativa; o ADMIN continua confirmando as movimentações.
                     _astec_liberada=bool(_regularizacao_item.get("astec_confirmado_em"))
                     _movimentacao_final=bool(_regularizacao_item.get("movimento_final_confirmado_em"))
-                    if not _astec_liberada:
-                        st.warning("Aguardando o gestor confirmar o endereçamento para ASTEC antes da decisão de uso/devolução.")
-                    elif _movimentacao_final:
+                    _garantia_encerrada=any(
+                        str(c.get("pedido_id"))==str(p["id"])
+                        for c in (dados.get("conferencias_finais") or [])
+                    )
+                    if _movimentacao_final:
                         _doc_mov=str(_regularizacao_item.get("movimento_final_documento") or "").strip()
                         st.success("Destino já regularizado no Protheus: "+
                                    str(_regularizacao_item.get("movimento_final_tipo") or "")+
                                    " · Confirmado em "+(_hora(_regularizacao_item.get("movimento_final_confirmado_em")) or "—")+
                                    (" · Documento "+_doc_mov if _doc_mov else ""))
+                    elif _garantia_encerrada:
+                        st.info("Garantia encerrada. A condição do material não pode mais ser alterada.")
+                    elif not _astec_liberada:
+                        st.info("Endereçamento à ASTEC pendente de confirmação administrativa. "
+                                "O resultado de uso/devolução já pode ser registrado.")
                     else:
                         st.info("ASTEC confirmada em "+
                                 (_hora(_regularizacao_item.get("astec_confirmado_em")) or "—")+
@@ -411,7 +418,7 @@ _pedido_nova_view = """def _mrp_avulsas_view():
                     _codigo_resultado=dict(_opcoes)[_resultado]
                     if st.button("SALVAR CONDIÇÃO DO MATERIAL",
                                  key="garantia_salvar_"+str(p["id"])+"_"+grupo,
-                                 disabled=(not _astec_liberada or _movimentacao_final)):
+                                 disabled=(_movimentacao_final or _garantia_encerrada)):
                         if _codigo_resultado==_valor_atual:
                             st.toast("A condição deste material já está atualizada.",icon="ℹ️")
                         else:

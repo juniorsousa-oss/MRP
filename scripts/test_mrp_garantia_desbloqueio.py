@@ -1,4 +1,4 @@
-"""Regressão S.A. 000018: ASTEC confirmada sem documento não deve bloquear retorno.
+"""Regressões: S.A. 000018 e S.A. 000098, resultado físico independente da ASTEC.
 Não consulta nem modifica registros reais.
 """
 import ast
@@ -55,7 +55,16 @@ check({"astec_documento":"123","astec_confirmado_em":None,
 check({"astec_documento":None,"astec_confirmado_em":"2026-10-29",
        "movimento_final_documento":None,"movimento_final_confirmado_em":"2026-10-29"},True,True)
 
-# Um registro ainda sem confirmação permanece bloqueado.
+# A situação de transferência não controla mais a edição do retorno físico.
 check({},False,False)
-assert "disabled=(not _astec_liberada or _movimentacao_final)" in ast.get_source_segment(source,view)
-print("OK: SA 000018 desbloqueada; movimento final e bloqueios corretos")
+buttons=[n for n in ast.walk(view) if isinstance(n,ast.Call) and n.args
+         and isinstance(n.args[0],ast.Constant) and n.args[0].value=="SALVAR CONDIÇÃO DO MATERIAL"]
+assert len(buttons)==1
+disabled=compile(ast.Expression(next(k.value for k in buttons[0].keywords if k.arg=="disabled")),"garantia","eval")
+for astec in (False,True):
+    for final in (False,True):
+        for encerrada in (False,True):
+            assert bool(eval(disabled,{},{"_astec_liberada":astec,"_movimentacao_final":final,
+                                          "_garantia_encerrada":encerrada}))==(final or encerrada)
+assert "O resultado de uso/devolução já pode ser registrado." in ast.get_source_segment(source,view)
+print("OK: SA 000098 permite retorno antes da transferência; garantias finalizadas bloqueadas")

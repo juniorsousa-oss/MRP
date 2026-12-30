@@ -23,7 +23,28 @@ import streamlit as st
 from mrp_avulsas_validacao import identificacao_valida
 st.set_page_config(layout="wide")
 perfil_fixture=st.query_params.get("perfil","ADMIN")
+caso_fixture=st.query_params.get("caso","")
 def _mrp_avulsas_call(action,payload=None):
+    if caso_fixture in ("garantia","garantia_finalizada"):
+        assert perfil_fixture=="CONSULTA"
+        finalizada=caso_fixture=="garantia_finalizada"
+        if action=="garantia_resultado":
+            assert not finalizada
+            assert payload=={"id":191,"resultado":"UTILIZADO"}
+            st.session_state.fixture_resultado="UTILIZADO"
+            return {"item_id":191,"destino_garantia":"UTILIZADO","alterado":True}
+        assert action=="list","Nenhuma transferência ou baixa deve ser chamada"
+        return {"role":"CONSULTA","snapshot_id":"42","materials":[],
+                "pedidos":[{"id":"98","numero":98,"estado":"ENTREGUE","finalidade":"GARANTIA",
+                            "psys":"OP TESTE","criado_em":"2026-12-30T12:00:00Z",
+                            "entregue_em":"2026-12-30T13:00:00Z","solicitante":"ASTEC TESTE"}],
+                "rows":[{"id":191,"pedido_id":"98","status":"ATENDIDA","codigo":"00703328",
+                         "descricao":"Material fictício","quantidade":1,
+                         "destino_garantia":"UTILIZADO" if finalizada else st.session_state.get("fixture_resultado","AGUARDANDO_RETORNO")}],
+                "garantia_regularizacoes":[{"item_id":191,"pedido_id":"98","astec_confirmado_em":"2026-12-30T13:20:00Z",
+                                              "movimento_final_confirmado_em":"2026-12-30T13:30:00Z","movimento_final_tipo":"BAIXA"}] if finalizada else [],
+                "conferencias_finais":[{"pedido_id":"98","confirmado_em":"2026-12-30T13:30:00Z"}] if finalizada else []}
+
     if action=="pedido_tratar":
         assert perfil_fixture=="OPERADOR"
         assert payload["pedido_id"]=="1"
@@ -143,6 +164,25 @@ def check(browser, url, width, role):
         print(f"{role} {width}px: fila, detalhe e permissões OK",flush=True)
 
 
+def check_garantia(browser,url):
+    for finalizada in (False, True):
+        with browser.new_context(viewport={"width":1363,"height":850}) as context:
+            p=context.new_page()
+            p.goto(url+"/?perfil=CONSULTA&caso="+("garantia_finalizada" if finalizada else "garantia"),wait_until="domcontentloaded")
+            p.get_by_role("button",name="Detalhar SA-000098").click()
+            save=p.get_by_role("button",name="SALVAR CONDIÇÃO DO MATERIAL")
+            if finalizada:
+                expect(save).to_be_disabled()
+            else:
+                expect(p.get_by_text("Endereçamento à ASTEC pendente de confirmação administrativa.",exact=False)).to_be_visible()
+                expect(save).to_be_enabled()
+                p.get_by_role("combobox",name="CONDIÇÃO DA GARANTIA").click()
+                p.get_by_role("option",name="UTILIZADO",exact=True).click()
+                save.click()
+                expect(p.get_by_text("Condição da garantia atualizada para UTILIZADO.",exact=True)).to_be_visible(timeout=10000)
+                expect(p.get_by_role("combobox",name="CONDIÇÃO DA GARANTIA")).to_be_visible()
+            print(f"Garantia CONSULTA finalizada={finalizada}: condição e proteção OK",flush=True)
+
 def main():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -168,6 +208,7 @@ def main():
                     for w in (1363,390):
                         for role in ("ADMIN","OPERADOR","CONSULTA"):
                             check(b,url,w,role)
+                    check_garantia(b,url)
                 finally:b.close()
         except Exception:
             logs.seek(0)
